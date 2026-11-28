@@ -1091,6 +1091,27 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
                 if (!free_left || 3 * k < rig[0].hand || 3 * k > rig[0].finger_hi) SetBone(c, 3 * k, Compose(hold, rel[k]));
         }
     }
+    // a pistol's cupping hand: the game's left hand on it, relative to the gun hand, kept while it's there (palms within
+    // 12 cm) and put back when the game parks it away (user 2026-11-28: after the Glock's silencer went on, the off
+    // hand held nothing off to the left)
+    if (code == "PST" || code == "PS5" || code == "GK1" || code == "GK5") {
+        static Aff rel[44];
+        static std::string for_code;
+        static bool have = false;
+        if (for_code != code) have = false, for_code = code;
+        float lp[3], rp[3];
+        Apply(Bone(c, rig[0].hand), rig[0].palm, lp);
+        Apply(Bone(c, rig[1].hand), rig[1].palm, rp);
+        const float d = Dist(lp, rp);
+        Aff gun_hand = Bone(c, rig[1].hand);
+        if (d < 0.12f) {
+            Aff inv = Inverse(gun_hand);
+            for (int b = rig[0].hand; b <= rig[0].finger_hi; b += 3) rel[b / 3] = Compose(inv, Bone(c, b));
+            have = true;
+        } else if (have && d > 0.15f) {
+            for (int b = rig[0].hand; b <= rig[0].finger_hi; b += 3) SetBone(c, b, Compose(gun_hand, rel[b / 3]));
+        }
+    }
     // the fingers, from the controllers, before anything moves the hands
     // (a draw without the arms' hands, the shotguns' own mesh, 2026-11-27: kept apart, not cached as the arms':
     // their fingers came from the arms' draw never)
@@ -3528,6 +3549,24 @@ void VrFireShot(X86Context& ctx, uint8_t* base) {
         std::memcpy(d, HostPtr(dir), 12);  // the muzzle as the position (moved with the gun), the direction aimed
         std::memcpy(d + 12, m + 12, 12);
         if (VrGunMap(d, false) && VrGunAim(d)) {
+            {
+                // every gun (user 2026-11-27/28: the AK left, the Uzi high and right, the WA2000 right): the game aims
+                // from its flat gun toward its flat crosshair, a lean that lands differently per gun in the hand. The
+                // shot is the barrel as drawn plus only the game's scatter: its direction against the game camera's
+                // straight ahead, put on the barrel's own axes
+                float g[3], mm[16];
+                std::memcpy(g, HostPtr(dir), 12);
+                Normalize(g);
+                float cx[3], cy[3];
+                std::memcpy(cx, Row(0), 12), std::memcpy(cy, Row(1), 12);
+                Normalize(cx), Normalize(cy);
+                const float sx = g[0] * cx[0] + g[1] * cx[1] + g[2] * cx[2], sy = g[0] * cy[0] + g[1] * cy[1] + g[2] * cy[2];
+                std::memcpy(mm, m, sizeof(mm));
+                for (int r = 0; r < 3; r++) Normalize(mm + 4 * r);
+                if (VrGunMap(mm, true))
+                    for (int i = 0; i < 3; i++) d[i] = mm[8 + i] + mm[i] * sx + mm[4 + i] * sy;
+                Normalize(d);
+            }
             if (g_long_gun.load() && !VrLeftOnGun()) {
                 // one-handed: the shot off the barrel's line, anywhere within kOneHandSpread, more toward the middle
                 static uint32_t seed = 12345;
@@ -3541,29 +3580,6 @@ void VrFireShot(X86Context& ctx, uint8_t* base) {
                 float ca = std::cos(a) * std::sin(r), sa = std::sin(a) * std::sin(r), cr = std::cos(r);
                 for (int i = 0; i < 3; i++) d[i] = d[i] * cr + s1[i] * ca + s2[i] * sa;
                 Normalize(d);
-            }
-            {
-                // the Uzi (user 2026-11-27: "the bullet spread is off", the shots a few degrees right at range): from
-                // the barrel as drawn (the muzzle's forward through the same mapping), the game's own scatter
-                const std::string code = weapons::HeldCode();
-                float b[16] = {};
-                float l = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
-                for (int i = 0; i < 3; i++) b[i] = m[8 + i] / std::max(l, 1e-6f), b[12 + i] = m[12 + i];
-                const bool sniper = code == "SNR" || code == "SN5";
-                if (sniper && VrGunMap(b, false)) {
-                    // the WA2000 hits where its scope looks: exactly along the barrel as drawn, the scope's camera
-                    // looking down it (user 2026-11-27: its shots went to the right of the scope's aim: the game's
-                    // lean toward its flat crosshair)
-                    for (int i = 0; i < 3; i++) d[i] = b[i];
-                } else if ((code == "SMG" || code == "SM5") && VrGunMap(b, false)) {
-                    // its scatter about the barrel as the game's, but not the steady lean in it (its aim toward the
-                    // flat game's crosshair: user, the shots drifted a few degrees right at range): the running
-                    // mean of the shots' offset from the barrel taken off
-                    static float mean[3] = {};
-                    for (int i = 0; i < 3; i++) mean[i] += (d[i] - b[i] - mean[i]) * 0.1f;
-                    for (int i = 0; i < 3; i++) d[i] -= mean[i];
-                    Normalize(d);
-                }
             }
             static uint32_t buf = mem::AllocSystem(32, 16);
             float o[8] = {d[12], d[13], d[14], G<float>(ctx.ecx + 12), d[0], d[1], d[2], G<float>(dir + 12)};

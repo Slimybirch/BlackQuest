@@ -79,7 +79,8 @@ constexpr float kSnap = 5;  // world units: farther in a step is a jump, not a m
 
 constexpr uint32_t kMagic = 0x4F434B42;  // "BKCO"
 constexpr uint16_t kProtocol = 18;
-enum Type : uint8_t { kHello = 1, kWelcome, kState, kBye, kShots, kWorldEvents, kNpcSnap, kDiscover, kOffer, kMissionSync, kRoster, kFull };
+enum Type : uint8_t { kHello = 1, kWelcome, kState, kBye, kShots, kWorldEvents, kNpcSnap, kDiscover, kOffer, kMissionSync, kRoster, kFull,
+                    kVrAim };  // kVrAim: blackquest
 
 #pragma pack(push, 1)
 struct Header {
@@ -126,10 +127,6 @@ struct State {
     float yaw, pitch;
     uint32_t shot_ack;   // the last of the partner's shots taken
     uint32_t world_ack;  // and of its world events
-    // blackquest: a VR player's gun, the barrel's direction in the world (its body aims along it, not its head's
-    // view); vr_aim 0: a flat player, the view's forward stands
-    float aim[3];
-    uint8_t vr_aim;
 };
 // the shots (or world events) not yet acknowledged, each frame until they are: one event after another
 struct Shots {
@@ -146,8 +143,17 @@ struct MissionChunk {
 };
 #pragma pack(pop)
 constexpr int kMaxDatagram = 1170; // also fits the EOS P2P transport
+// blackquest: a VR player's gun, the barrel's direction in the world (its body aims along it, not its head's view),
+// in a packet of its own after each state: the state keeps the flat mod's layout so a PC copy still talks to this
+// one (it takes only a state of its exact size; it passes over a type it doesn't know). vr_aim 0: a flat player
+struct VrAim {
+    Header h;
+    float aim[3];
+    uint8_t vr_aim;
+};
 union Packet {
     Header h;
+    VrAim vr;
     Hello hello;
     State state;
     Shots shots;
@@ -357,6 +363,7 @@ void SendHello(uint64_t now) {
     SendCurrent(&h, sizeof h);
 }
 
+VrAim g_local_vr{}, g_remote_vr{};  // this copy's gun aim (Sample) and the partner's (kVrAim)
 void Sample(State& s, uint64_t now) {
     s = {};
     s.h = Make(kState, now);
@@ -399,8 +406,8 @@ void Sample(State& s, uint64_t now) {
     {
         // blackquest: the gun in the hand's barrel, the view's forward turned by the hand (vr_gun.cpp)
         float d[3] = {s.view[kRowForward][0], s.view[kRowForward][1], s.view[kRowForward][2]};
-        s.vr_aim = game::VrGunAim(d) ? 1 : 0;
-        std::memcpy(s.aim, d, sizeof(d));
+        g_local_vr.vr_aim = game::VrGunAim(d) ? 1 : 0;
+        std::memcpy(g_local_vr.aim, d, sizeof(d));
     }
     // Sample() runs for each logical recipient at the same timestamp. Measure
     // once, then send everyone the same speed rather than differentiating the
@@ -508,7 +515,7 @@ void Receive(uint64_t now) {
         if (in.h.session != g_peer_session) {  // the partner started again: a new sequence, nothing of the old one
             g_peer_session = in.h.session;
             g_rx_seq = 0;
-            g_remote = {}, g_remote_play = {};
+            g_remote = {}, g_remote_play = {}, g_remote_vr = {};
             g_path_count = 0;
             if (g_cfg.role == Role::Join && source == 0) {
                 g_follow = {};
@@ -555,6 +562,9 @@ void Receive(uint64_t now) {
                 }
                 break;
             }
+            case kVrAim:
+                if (n == int(sizeof(VrAim))) g_remote_vr = in.vr;
+                break;
             case kState:
                 if (n == int(sizeof(State)) && Finite(in.state) && int32_t(in.h.seq - g_rx_seq) > 0) {
                     g_remote = in.state;
@@ -605,7 +615,7 @@ void Receive(uint64_t now) {
                 break;
             case kBye:
                 LOGR("coop: partner %s left", net::Text(g_peer).c_str());
-                g_remote = {}, g_remote_play = {};
+                g_remote = {}, g_remote_play = {}, g_remote_vr = {};
                 g_welcomed = false;
                 if (g_cfg.role == Role::Host) g_have_peer = false;
                 break;
@@ -650,6 +660,8 @@ void SendOne(uint64_t now) {
     State s;
     Sample(s, now);
     SendCurrent(&s, sizeof s);
+    g_local_vr.h = Make(kVrAim, now);
+    SendCurrent(&g_local_vr, sizeof g_local_vr);
     if (g_cfg.role == Role::Host && s.mission_ready && g_remote.mission_ready && g_remote.joining == 2 &&
         s.level == g_remote.level && s.difficulty == g_remote.difficulty && s.stage == g_remote.stage) {
         if (g_mission_out.data.empty() || g_mission_out.receiver_load != g_remote.load || g_mission_out.host_load != s.load) {
@@ -869,8 +881,8 @@ std::string Nickname(int player) {
 }
 bool PartnerCrouch() { return g_remote.in_level && g_remote.crouch; }
 bool PartnerAim(float out[3]) {
-    if (!g_remote.in_level || !g_remote.vr_aim) return false;
-    std::memcpy(out, g_remote.aim, 12);
+    if (!g_remote.in_level || !g_remote_vr.vr_aim) return false;
+    std::memcpy(out, g_remote_vr.aim, 12);
     return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
 }
 void PartnerMotion(float direction[3], float& speed) {
@@ -908,7 +920,9 @@ int PartnerUnit(int* next_active, int* waiting) {
 }
 bool HostHeard() { return g_net && g_cfg.role == Role::Join && g_players[0].welcomed && NowMs() - g_players[0].last_rx <= kTimeoutMs; }
 bool Networked() { return g_net; }
-bool JoiningMission() { return g_joining; }
+// (only while a host is heard: a join that never connected left it on, and every objective pickup was swallowed
+// waiting for a host's baseline, user 2026-11-28)
+bool JoiningMission() { return g_joining && HostHeard(); }
 
 bool LoadMission(X86Context& ctx, int level, int difficulty, int stage) {
     uint32_t game = R32(kGame);
@@ -1184,7 +1198,7 @@ void StopSession(X86Context& ctx) {
     for (int i = 0; i < kMaxPlayers; i++) { PartnerScope scope(i); shots::Reset(); world::Reset(); }
     g_have_peer = g_welcomed = false;
     g_peer = {};
-    g_remote = {}, g_remote_play = {};
+    g_remote = {}, g_remote_play = {}, g_remote_vr = {};
     g_peer_session = g_seq = g_rx_seq = 0;
     g_last_rx = g_last_tx = g_last_hello = 0;
     g_path_count = 0;
@@ -1295,13 +1309,13 @@ void BeginFrame(X86Context& ctx) {
                 g_peer = peer;
                 g_have_peer = true;
                 g_welcomed = false;
-                g_remote = {}, g_remote_play = {};
+                g_remote = {}, g_remote_play = {}, g_remote_vr = {};
                 g_path_count = 0;
                 g_peer_session = 0;
                 g_last_rx = g_last_tx = g_last_hello = 0;
             } else if (!peer.online && g_have_peer) {
                 g_have_peer = g_welcomed = false;
-                g_remote = {}, g_remote_play = {};
+                g_remote = {}, g_remote_play = {}, g_remote_vr = {};
                 g_path_count = 0;
                 g_last_rx = 0;
             }

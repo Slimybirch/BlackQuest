@@ -213,3 +213,7 @@ Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay
 - [ ] WA2000: after switching from the M249 (or any gun) and back, the right hand sits on its grip as before (confirm)
 - [ ] switching guns (the SPAS to the WA2000 and others) doesn't crash (confirm)
 - [ ] WA2000: the shot lands at the scope's reticle (confirm)
+- [ ] shots go where the barrel points on every gun (SPAS with its reticle, AK single shots, Uzi with its own scatter) (confirm)
+- [ ] secondary objective items are picked up by walking over them, also after a co-op join that failed (confirm)
+- [ ] co-op with the PC mod: the headset joins a PC host, and a PC joins the headset's host (confirm)
+- [ ] Glock (any pistol): after putting the silencer on, the off hand's grip cups the gun hand again (confirm)

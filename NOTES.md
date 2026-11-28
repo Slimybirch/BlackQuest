@@ -2658,3 +2658,19 @@ only the dot (the frame is a quad layer, nothing 3d over it). Not seen yet with 
 - The previous log (black_prev) wasn't a crash: mission failed, quit to the title, quit (Exit 0).
 - The WA2000's shots went right of the scope's aim (user): the game's direction leans toward its flat crosshair (as
   the Uzi's did); the scope's camera looks down the barrel. Its shots now go exactly along the barrel as drawn.
+
+## 2026-11-28: shots along the barrel for every gun; objectives swallowed by a dead join (installed, not run)
+
+- Shots (user: SPAS reticle left of its shots, the AK left, the Uzi high-right): VrFireShot takes the barrel as drawn
+  (the muzzle frame through VrGunMap) plus the game's scatter only: its direction against the game camera's
+  straight ahead (Row 0/1 components) put on the barrel's own axes. Replaces the Uzi's and WA2000's patches.
+- Secondary objectives not taken (user, twice): coop_world's ObjectiveAction skips the game's while
+  coop::JoiningMission(), which stayed on after a join that never connected; now only while the host is heard.
+- Co-op with the PC mod (user: neither hosting nor joining worked): the log showed the headset hosting and joining
+  with nothing heard. Same magic and protocol (18), but our State carried the VR aim (13 bytes) inside it and both
+  sides take only a state of their exact size: every state dropped. State is the mod's layout again; the aim is a
+  packet of its own (kVrAim, after kFull) the mod passes over. The handshake also compares the xbe's sha1 (ours the
+  stock US xbe's, the cert patch undone): a PC build from a patched xbe would still be refused. Installed, not run.
+- Pistols' cupping hand (user: after the Glock's silencer went on the off hand held nothing, off to the left; the grip took):
+  the game parks its left hand away after the attach; VrPoseArms keeps the left hand's bones relative to the gun
+  hand while the palms are within 12 cm, and puts them back past 15 cm. Built, not installed.
