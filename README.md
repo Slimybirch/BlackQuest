@@ -81,7 +81,7 @@ patched dumps are fine; an XISO or a full disc dump both work, and a dump named 
    allowed, or over Wi-Fi by its address), and the HD texture pack if you have it.
 3. Press **BUILD & INSTALL**. It downloads what is missing into a tools folder (Java, the Android SDK, Python, git),
    asking first; builds the game from your disc; installs it; and copies the disc to the headset. The first build
-   takes 30 to 90 minutes, later ones are quick.
+   takes about 10 minutes, later ones are quick.
 4. On the headset, start **BlackQuest** from the Library's **Unknown Sources**.
 
 Your APK is signed with your PC's own Android key (`%USERPROFILE%\.android\debug.keystore`): later builds from the
@@ -91,7 +91,7 @@ same PC install over it and keep your settings and saves. A build from another P
 
 When a new release is out, the headset says so at launch (it checks over Wi-Fi) with how long the update takes.
 Start `BlackQuestBuilder.exe` on your PC: it checks too, shows what's new and offers **UPDATE & INSTALL**. That
-downloads the release over your folder, rebuilds (a few minutes, or 30 to 90 when the game itself must be
+downloads the release over your folder, rebuilds (a few minutes, or 10 or so when the game itself must be
 recompiled) and installs it over the old one, keeping your settings and saves. A git clone updates with `git pull`.
 
 ### By hand
