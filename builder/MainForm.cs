@@ -152,7 +152,18 @@ public sealed class MainForm : Form {
         for (int i = 0; i < root.Controls.Count - 1; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        pipe.Log = line => BeginInvoke((Action)(() => { log.AppendText(line + Environment.NewLine); }));
+        // fit everything (the tools row's last button was cut off at 760 wide, more so at a laptop's 150% dpi): grow to
+        // the layout's own size plus room for the log, or open maximized when that won't fit the screen (user 2026-12-01)
+        Load += (s, e) => {
+            var need = root.GetPreferredSize(Size.Empty);
+            var wa = Screen.FromControl(this).WorkingArea;
+            int w = Math.Max(ClientSize.Width, need.Width + 8), h = Math.Max(ClientSize.Height, need.Height + LogicalToDeviceUnits(140));
+            var outer = SizeFromClientSize(new Size(w, h));
+            if (outer.Width > wa.Width || outer.Height > wa.Height) WindowState = FormWindowState.Maximized;
+            else { ClientSize = new Size(w, h); CenterToScreen(); }
+        };
+
+        pipe.Log = line =>BeginInvoke((Action)(() => { log.AppendText(line + Environment.NewLine); }));
         pipe.Progress = (p, what) => BeginInvoke((Action)(() => { bar.Value = Math.Max(0, Math.Min(100, p)); stage.Text = what; }));
         Shown += (s, e) => new Thread(() => {
             pipe.EnsureAdb();

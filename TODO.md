@@ -423,8 +423,11 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       installed and copied the disc over Wi-Fi in 41 s (the build was already up to date; the disc 28 s at 58 MB/s)
 - [x] the disc is copied to the app's folder even when the headset has it in /storage/emulated/0/Black already
       (1.7 GB twice): look there first (adb can read it), or ask
-- [ ] black window and teal buttons (the game's menu colour): the user's look, check it on their screen
-- [ ] on a clean PC (no toolchain/, no VS): the downloads and the VS installer step
+- [x] black window and teal buttons (the game's menu colour): the user's look (user 2026-12-01: good)
+- [ ] the window's size (user 2026-12-01: a button hidden until maximized): now grows to fit, or opens maximized
+      when it can't (MainForm Load): the user's look on the laptop
+- [x] on a clean PC (no toolchain/, no VS): the downloads and the VS installer step (user 2026-12-01: built on a
+      clean laptop, about 10 minutes)
 - [x] (2026-11-24) the HD pack step: tools\hd_map.txt (173 pairs) converted to out	extures_hd (201 MB), copied to
       the headset through /data/local/tmp and the headset's cp (adb's push into the app's folder fails its chown)
 - [x] the headset's files checked first: the disc (the app's folder, then the shared Black folder; asks before
@@ -482,3 +485,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [ ] the invisible fence that blocks the path (HD off; S:\BlackQuest_videos6-12-01\PLAN.md item 4)
 - [ ] magnum's "barrel's end from the muzzle" measures 0.54 m off (the tip finder picks the wrong part); its shots
       come from the muzzle frame, which lines up: only the log's wrong
+- [ ] spent shells (user 2026-12-01): ejected from a fixed place now; they should leave each gun's ejection port as
+      drawn in the hand, flying out the way the port faces, moving with the gun
+- [ ] ejection ports on the wrong side (user 2026-12-01): every gun whose port is modelled on the left (the AK's,
+      see "later" above; check each gun) mirrored to the right as the real gun has it, with its ejection to match

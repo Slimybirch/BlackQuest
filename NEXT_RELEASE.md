@@ -35,3 +35,4 @@
 - SPAS: the gun no longer dips when you pump it
 - Fire modes work: single shot and burst fire fire one and three rounds a pull
 - Glock and Walther: the off hand cups the gun from underneath, palm up
+- Builder: the window fits everything on smaller screens (or opens maximized)
