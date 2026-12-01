@@ -120,8 +120,8 @@ const std::map<std::string, Grip> kGrips = {
     {"M16", {0.50f, 0.08f, 0.28f, true}},  {"M45", {0.50f, 0.08f, 0.28f, true}},
     {"BNS", {0.50f, 0.08f, 0.28f, true}},  {"SHG", {0.55f, 0.08f, 0.30f, true}},
     {"SH5", {0.55f, 0.08f, 0.30f, true}},  {"RM1", {0.58f, 0.08f, 0.30f, true}},
-    {"RM5", {0.58f, 0.08f, 0.30f, true}},  {"SNR", {0.45f, 0.08f, 0.26f, true}},
-    {"SN5", {0.50f, 0.08f, 0.25f, true}},  {"HVY", {0.55f, 0.08f, 0.30f, true}},
+    {"RM5", {0.58f, 0.08f, 0.30f, true}},  {"SNR", {0.45f, 0.08f, 0.43f, true}},
+    {"SN5", {0.50f, 0.08f, 0.42f, true}},  {"HVY", {0.55f, 0.08f, 0.30f, true}},
     {"HV5", {0.55f, 0.08f, 0.30f, true}},  {"RPG", {0.45f, 0.10f, 0.20f, true}},
     {"GRL", {0.30f, 0.10f, 0.04f, true}},  // (user: the walther's off hand nearer the trigger, 6 cm; the GRL's 8 cm out:
                                            // fore is back from the muzzle, so the walther's up, the GRL's down)
@@ -230,6 +230,8 @@ bool HandPose(int h, float* A, float* pos) {
         // dev_fakehands_side: the gun hand turned to point left across the view, the gun seen side on (its left);
         // "r" in it: pointing right, its right side seen
         static const int side = [] {
+            // (dev_fakehands_left by name: the app can't read what adb writes in the files)
+            if (std::filesystem::exists(app::ExeDir() / "dev_fakehands_left")) return 1;
             std::ifstream f(app::ExeDir() / "dev_fakehands_side");
             if (!f) return 0;
             std::string w;
@@ -400,9 +402,20 @@ bool HandInCamera(float yaw, float pitch, int hand, float* AC, float* hc, bool k
         float along = len > 1e-4f ? -(d[0] * A[2] + d[1] * A[5] + d[2] * A[8]) / len : 0;
         stock = len > 0.08f && len < 0.9f && along > std::cos(35 * 3.14159265f / 180);
     }
-    if (hand == 1 && (stock || (g_two_aim.load(std::memory_order_relaxed) && HandPose(0, L, lp)))) {
+    // (dev_fakehands_left: the gun held side on, not turned to the fake off hand)
+    static const bool side_view = std::filesystem::exists(app::ExeDir() / "dev_fakehands_left");
+    if (hand == 1 && !side_view && (stock || (g_two_aim.load(std::memory_order_relaxed) && HandPose(0, L, lp)))) {
         float d0[3] = {-A[2], -A[5], -A[8]}, d1[3] = {lp[0] - hp[0], lp[1] - hp[1], lp[2] - hp[2]};
         float len = std::sqrt(d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]);
+        // a pump worked (the shotguns): the off hand's stroke isn't an aim (user 2026-12-01: the gun pulled down every
+        // pump): the line between the hands as it was before the stroke, in the gun hand's axes
+        static float before[3] = {0, 0, -1};
+        if (!stock && VrShellGun() && VrSlide() > 0.02f) {
+            for (int i = 0; i < 3; i++) d1[i] = A[i * 3] * before[0] + A[i * 3 + 1] * before[1] + A[i * 3 + 2] * before[2];
+            len = 1;
+        } else if (!stock && len > 0.08f) {
+            for (int k = 0; k < 3; k++) before[k] = (A[k] * d1[0] + A[3 + k] * d1[1] + A[6 + k] * d1[2]) / len;
+        }
         if (len > 0.08f) {
             Normalize(d1);
             float R[9], B[9];
@@ -993,7 +1006,8 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
     // every gun's free off hand (user 2026-11-26): the pistol's, level, thumb on top, at rest; the gun's own hold
     // only while the hand grips the gun
     const bool free_left = !g_left_on.load(std::memory_order_relaxed);
-    if (code == "SMG" || code == "SM5" || code == "SNR" || code == "SN5" || free_left) {
+    const bool glock = code == "GK1" || code == "GK5";
+    if (code == "SMG" || code == "SM5" || code == "SNR" || code == "SN5" || glock || free_left) {
         static const float kM16Left[9] = {0.0351f, 0.5319f, -0.8461f, -0.9744f, 0.2062f, 0.0892f,
                                           0.2219f, 0.8213f, 0.5255f};
         // the uzi (one-handed, user 2026-11-25): its free off hand as the pistol's, the pistol's left hand in the gun's
@@ -1007,6 +1021,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         static const float kAkInGun[9] = {0.0351f, -0.4000f, -0.9158f, 0.9743f, 0.2173f, -0.0576f,
                                           0.2220f, -0.8903f, 0.3974f};
         const bool uzi = code == "SMG" || code == "SM5";
+        // the walther's and the glock's gripping hand under the gun, palm up (user 2026-12-01): the AK's (its hand's
+        // x, the palm's normal, 0.97 up the gun's y; the AK turned half round and the M16's both had it 0.97 down:
+        // under the gun, palm down, as the user saw)
         const float* in_gun = uzi || free_left ? kPstInGun : kAkInGun;
         const float* left = kM16Left;
         Frame fr;
@@ -1033,7 +1050,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         }
         // the palm at the fore-grip (C before K, x and z flipped into G)
         float want[3], at[3];
-        for (int i = 0; i < 3; i++) want[i] = fr.grip[i] + fr.fwd[i] * fr.fore;
+        // (the glock's under its grip, its magazine's base on the palm: 6.5 cm down from the handle)
+        const float under = glock && !free_left ? 0.065f : 0.0f;
+        for (int i = 0; i < 3; i++) want[i] = fr.grip[i] + fr.fwd[i] * fr.fore - fr.up[i] * under;
         want[0] = -want[0], want[2] = -want[2];
         Apply(hand, rig[0].palm, at);
         for (int i = 0; i < 3; i++) hand.m[i * 4 + 3] = want[i] - at[i];
@@ -1056,14 +1075,15 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
             static bool have = false;
             static std::string had;
             if (had != code) have = false, had = code;
+            // (every bone as it was, the gun hand's too: the shot's hammer pull turned the gun hand, and the arms
+            // went with it, user 2026-11-29; the gun's root is held at rest, so they stay on it. The hammer's own
+            // bone, the gun's, still moves, and its sound plays)
             if (!have) {
-                Aff inv = Inverse(Bone(c, rig[1].hand));
-                for (int k = 3; k < 44; k++) rel[k] = Compose(inv, Bone(c, 3 * k));
+                for (int k = 3; k < 44; k++) rel[k] = Bone(c, 3 * k);
                 have = true;
                 LOGR("vr arms: %s arms held as settled", code.c_str());
             }
-            Aff h = Bone(c, rig[1].hand);
-            for (int k = 3; k < 44; k++) SetBone(c, 3 * k, Compose(h, rel[k]));
+            for (int k = 3; k < 44; k++) SetBone(c, 3 * k, rel[k]);
         }
     } else if (WorkedGun(code, worked_root, worked_slide)) {
         static Aff rel[44];
@@ -1094,7 +1114,7 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
     // a pistol's cupping hand: the game's left hand on it, relative to the gun hand, kept while it's there (palms within
     // 12 cm) and put back when the game parks it away (user 2026-11-28: after the Glock's silencer went on, the off
     // hand held nothing off to the left)
-    if (code == "PST" || code == "PS5" || code == "GK1" || code == "GK5") {
+    if (code == "PST" || code == "PS5") {
         static Aff rel[44];
         static std::string for_code;
         static bool have = false;
@@ -1104,7 +1124,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         Apply(Bone(c, rig[1].hand), rig[1].palm, rp);
         const float d = Dist(lp, rp);
         Aff gun_hand = Bone(c, rig[1].hand);
-        if (d < 0.12f) {
+        // (the pistol's taken while its off hand is anywhere near its grip, 30 cm: its cup sits wider than 12 cm; the
+        // glock's own hand is ours now, under its grip: the block above)
+        if (d < 0.3f) {
             Aff inv = Inverse(gun_hand);
             for (int b = rig[0].hand; b <= rig[0].finger_hi; b += 3) rel[b / 3] = Compose(inv, Bone(c, b));
             have = true;
@@ -2177,6 +2199,10 @@ const StockMesh* StockOf(const std::string& code) {
     if (code == "GRL") return &grl;
     if (code == "M16" || code == "M45") return &m16;
     if (code == "HVY" || code == "HV5") return &m249;
+    // the G36C's skeleton stock (tools/g36stock.py: the game's held one has none, user 2026-12-01), on its root
+    static const StockMesh g36 = MakeStock(kG36StockPos, kG36StockNrm, kG36StockUv, std::size(kG36StockPos) / 3,
+                                           kG36StockIdx, std::size(kG36StockIdx), 75);
+    if (code == "ASR" || code == "AS5") return &g36;
     static const StockMesh spas_shell = MakeSpasShell();
     if (code == "SHG" || code == "SH5") return &spas_shell;
     return nullptr;
@@ -2621,9 +2647,15 @@ const StockSrc* StockSrcOf(const std::string& code) {
     static const StockSrc bns = {kM16StockPos, kM16StockNrm, kM16StockUv, kM16StockSt, kM16StockEdge,
                                  std::size(kM16StockEdge), kM16StockAtlas[0], kM16StockAtlas[1],
                                  {180, 198, 208, 208}, {20, 150, 30, 175}, 300, 0.36f, 256, 256};
+    // the G36C: all polymer, the handguard's flat underside (texels 350..380 x 185..205 of its 512 x 256, off a
+    // dump) for both the patch and the tone
+    static const StockSrc g36 = {kG36StockPos, kG36StockNrm, kG36StockUv, kG36StockSt, kG36StockEdge,
+                                 std::size(kG36StockEdge), kG36StockAtlas[0], kG36StockAtlas[1],
+                                 {350, 185, 380, 205}, {350, 185, 380, 205}, 600, 0.9f};
     if (code == "BNS") return &bns;
     if (code == "M16" || code == "M45") return &m16;
     if (code == "HVY" || code == "HV5") return &m249;
+    if (code == "ASR" || code == "AS5") return &g36;
     return nullptr;
 }
 bool BakeStock(const std::string& code, const uint8_t* tex, uint32_t pitch, uint32_t tw, uint32_t th,
@@ -3533,6 +3565,8 @@ bool VrLauncherAim(uint32_t& matrix, uint32_t& vel) {
     return true;
 }
 
+bool VrScopeAimPoint(float dist, float* world);  // below: the scope's line this far out, in the world
+
 }  // namespace game
 
 // The player's bullet (0x1DB7B0; ecx its origin, stack: the gun, the direction, range, speed, flags; its one call
@@ -3566,6 +3600,16 @@ void VrFireShot(X86Context& ctx, uint8_t* base) {
                 if (VrGunMap(mm, true))
                     for (int i = 0; i < 3; i++) d[i] = mm[8 + i] + mm[i] * sx + mm[4 + i] * sy;
                 Normalize(d);
+            }
+            if (std::string code = weapons::HeldCode(); code == "SNR" || code == "SN5") {
+                // the WA2000: from the muzzle to where the scope's reticle looks 40 m out, no scatter (user
+                // 2026-11-29, still right of the reticle: the scope looks down the hand's frame, the drawn barrel
+                // sits turned in it, and the game's unscoped spread was kept)
+                float t[3];
+                if (VrScopeAimPoint(40.0f, t)) {
+                    for (int i = 0; i < 3; i++) d[i] = t[i] - d[12 + i];
+                    Normalize(d);
+                }
             }
             if (g_long_gun.load() && !VrLeftOnGun()) {
                 // one-handed: the shot off the barrel's line, anywhere within kOneHandSpread, more toward the middle
@@ -3643,6 +3687,16 @@ bool ScopeFrame(float* A, float* eyepiece) {
     return true;
 }
 
+}  // namespace
+
+bool VrScopeAimPoint(float dist, float* world) {
+    float A[9], e[3], p[3];
+    if (!ScopeFrame(A, e)) return false;
+    for (int i = 0; i < 3; i++) p[i] = e[i] - A[i * 3 + 2] * dist;
+    return VrLocalToWorld(p, world);
+}
+
+namespace {
 void QuatOf(const float* m, float* q) {
     // a rotation matrix (rows) to x, y, z, w
     float t = m[0] + m[4] + m[8];

@@ -30,6 +30,7 @@ bool VrPlayerWorld(float* eye, float* fwd, float* floor_y);  // vr_gun.cpp
 void TestEvent(const std::string& name);   // vr_totest.cpp
 }  // namespace game
 namespace weapons {
+uint8_t WeaponType(uint32_t weapon);  // the gun's type (a silencer fits every gun of its type)
 int SuppressorHeld(uint32_t& weapon);  // -1 the held gun takes none, 0 off, 1 on; weapon: the held one
 bool RequestSuppressorAnim(bool attach);  // the game's own attach (true) or detach animation
 void PickupMessage(int kind);              // the game's pickup message (its sound and line), 4 the suppressors
@@ -38,7 +39,8 @@ void PickupMessage(int kind);              // the game's pickup message (its sou
 namespace game {
 namespace {
 
-std::set<uint32_t> g_owned;       // guns whose silencer the player has (seen on): it can go back on
+std::set<uint8_t> g_owned;        // gun types whose silencer the player has (seen on): any gun of the type takes
+                                  // it (user 2026-11-28: a newly picked up AK, another object, wouldn't)
 bool g_grip_was = false;
 std::atomic<bool> g_on{false};    // the held gun's silencer is on (for the renderer)
 int64_t g_wait_until = 0;         // the game's own attach or detach runs till then
@@ -53,6 +55,9 @@ constexpr float kGripOn = 0.6f, kGripOff = 0.35f;
 constexpr float kSilLength = 0.16f, kSilRadius = 0.016f;
 constexpr float kOnReach = 0.07f;      // the off hand this near the silencer's tube grips it (to take it off)
 constexpr float kMuzzleReach = 0.07f;  // this near the end of the barrel (to put it on)
+// (to put it on: the reach runs from 4 cm behind the muzzle to 10 cm ahead of it, where the silencer goes: user
+// 2026-11-29, the AK's hard to make stick)
+constexpr float kAttachBack = 0.04f, kAttachAhead = 0.10f;
 
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -100,7 +105,7 @@ void GroundTick() {
         weapons::PickupMessage(4);
         // as a level's: the game's attach on the gun in hand, if it takes one
         uint32_t weapon = 0;
-        if (weapons::SuppressorHeld(weapon) == 0 && weapons::RequestSuppressorAnim(true)) g_owned.insert(weapon);
+        if (weapons::SuppressorHeld(weapon) == 0 && weapons::RequestSuppressorAnim(true)) g_owned.insert(weapons::WeaponType(weapon));
         LOGR("vr silencer: picked up from the ground");
         TestEvent("silencer_picked");
     }
@@ -115,7 +120,7 @@ void VrSilencerTick() {
     int on = weapons::SuppressorHeld(weapon);
     g_on.store(on == 1, std::memory_order_relaxed);
     if (on < 0 || !weapon) return;
-    if (on == 1) g_owned.insert(weapon);
+    if (on == 1) g_owned.insert(weapons::WeaponType(weapon));
     xr::Hand hand[2];
     float head[3], A[9], muzzle[3];
     if (!xr::Hands(hand[0], hand[1], head) || !hand[0].ok || !VrGunLocal(A, muzzle)) return;
@@ -142,6 +147,8 @@ void VrSilencerTick() {
     if (!pressed || now_ms < g_wait_until) return;
     float front[3];
     for (int i = 0; i < 3; i++) front[i] = muzzle[i] - A[i * 3 + 2] * kSilLength;  // (the barrel's forward: -z)
+    float back[3], ahead[3];
+    for (int i = 0; i < 3; i++) back[i] = muzzle[i] + A[i * 3 + 2] * kAttachBack, ahead[i] = muzzle[i] - A[i * 3 + 2] * kAttachAhead;
     if (on == 1 && SegDist(h.pos, muzzle, front) < kOnReach) {
         if (!weapons::RequestSuppressorAnim(false)) {
             retry = 0, retry_until = now_ms + 1000;
@@ -151,7 +158,7 @@ void VrSilencerTick() {
         xr::Pulse(0, 0.7f, 0.06f);
         LOGR("vr silencer: gripped: the game's detach");
         TestEvent("silencer_off");
-    } else if (on == 0 && g_owned.count(weapon) && SegDist(h.pos, muzzle, muzzle) < kMuzzleReach) {
+    } else if (on == 0 && g_owned.count(weapons::WeaponType(weapon)) && SegDist(h.pos, back, ahead) < kMuzzleReach) {
         if (!weapons::RequestSuppressorAnim(true)) {
             retry = 1, retry_until = now_ms + 1000;
             return;

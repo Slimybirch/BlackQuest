@@ -29,7 +29,9 @@ void ViewScale(float xy);
 void SceneDraws(int kind);
 }
 
+namespace weapons { std::string HeldCode(); }  // weapons.cpp
 namespace game {
+bool VrFireHeld();     // vr_body.cpp: the fire trigger is held
 bool VrMeleeHidden();  // vr_body.cpp
 void VrGunFrame(X86Context& ctx);  // vr_gun.cpp
 bool VrGunInHand();
@@ -475,6 +477,27 @@ X86_FUNC(sub_001EEFD0) {
     if (hidden) G<uint16_t>(hidden) = 0;
     if (hidden2) G<uint16_t>(hidden2) = 0;
     float& wait = G<float>(weapon + kWeaponWait);
+    // the fire modes in vr (user 2026-12-01: the MP5's changed on the hud, not in its fire): the mode is the ammo
+    // record's +0x20 (0 fully automatic, 1 burst fire, 2 single shot: the hud's words at each press, dev_strlog) and
+    // the game didn't keep to it: held, a single shot fired 15 a second. A pull (the trigger down to up) fires 3 in
+    // burst, 1 in single; past that the shot's wait is held until it's let go (not the shotguns and launchers:
+    // their own rules, vr_reload.cpp)
+    static uint32_t mode_shots = 0;
+    static bool mode_held = false;
+    bool mode_block = false;
+    if (xr::Active() && R32(weapon + kWeaponOwner) == Player()) {
+        const bool held = game::VrFireHeld();
+        if (held && !mode_held) mode_shots = 0;
+        mode_held = held;
+        const uint32_t am = R32(weapon + kWeaponAmmo);
+        const uint8_t m = am >= 0x80000000u && am < 0x84000000u ? G<uint8_t>(am + 0x20) : 0;
+        const std::string code = weapons::HeldCode();
+        const bool own_rules = code == "SHG" || code == "SH5" || code == "RM1" || code == "RM5" || code == "RPG" ||
+                               code == "GRL" || code == "BNS";
+        const uint32_t limit = m == 1 ? 3 : m == 2 ? 1 : 0;
+        mode_block = !own_rules && limit && mode_shots >= limit;
+        if (mode_block && wait < 0.05f) wait = 0.05f;
+    }
     float rest = wait;
     float dt = Dt();
     KeptAmmo kept = KeepAmmo(weapon);
@@ -489,6 +512,26 @@ X86_FUNC(sub_001EEFD0) {
     uint32_t faster = std::clamp(game::Opt().rapid_fire, 1u, 4u);
     if (shot && me == Player() && wait > 0) wait /= float(faster);
     if (me == Player()) ThrowGrenade(ctx, base, me);
+    if (shot && me == Player()) mode_shots++;
+    if (shot && me == Player()) {
+        // the fire mode's byte at each shot, and the shots a pull of the trigger fired (user 2026-11-29: the mp5's
+        // modes fired alike): one line a pull, its mode and count
+        static uint32_t pull_shots = 0;
+        static uint8_t pull_mode = 0;
+        static int64_t last_ms = 0;
+        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch()).count();
+        // (the pointer checked: a wrong path read past memory on the walther's first shot, user 2026-12-01: a crash)
+        auto heap = [](uint32_t v) { return v >= 0x80000000u && v < 0x84000000u; };
+        // (the mode's the weapon's ammo record's +0x20, 0..2: vr_reload.cpp FireModeAnim, FUN_001BAE70)
+        const uint32_t am = R32(weapon + kWeaponAmmo);
+        const uint8_t mode = heap(am) ? G<uint8_t>(am + 0x20) : 0xFF;
+        if (pull_shots && (now_ms - last_ms > 400 || mode != pull_mode)) {
+            LOGR("weapons: a pull fired %u in mode %u (wait %.3f s)", pull_shots, pull_mode, rest);
+            pull_shots = 0;
+        }
+        pull_shots++, pull_mode = mode, last_ms = now_ms;
+    }
     if (me == Player()) {
         if (R32(weapon + kWeaponState) != 1 || wait != rest) g_idle_early = false;
         else if (g_idle_early) W32(me + kPlayerFireRequest, 0);  // the fire request is spent, as on the console

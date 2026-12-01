@@ -1008,6 +1008,7 @@ uint32_t InvBusy() {
 }
 
 // the silencer by hand (vr_silencer.cpp), game thread: -1 the held gun takes none, else whether it's on
+uint8_t WeaponType(uint32_t weapon) { return weapon ? G<uint8_t>(weapon + kWeaponType) : 0; }
 int SuppressorHeld(uint32_t& weapon) {
     Level l;
     weapon = ReadLevel(l) ? R32(l.inventory + kInvHeld) : 0;
@@ -1124,6 +1125,37 @@ void DevGive(X86Context& ctx) {
     LOGR("weapons: dev_give %s: not in this level's table", want.c_str());
     if (at + 1 < list.size()) at++, tries = 0;
     else tries = 10;
+}
+
+std::atomic<int64_t> g_drop_ms{0};  // (dev_dumpworld)
+// dev (the control channel's droppickup <CODE>): the game's own drop of that gun as a pickup 1.5 m ahead of the eye,
+// as the player's swap drops one (0x1E2A45: eax the pickup manager *0x2D0D64; type, &position, &velocity,
+// &direction, rounds): its world model to see and dump (dev_dumpworld; the G36C's stock, user 2026-12-01)
+std::string DevDropPickup(X86Context& ctx, const std::string& want) {
+    Level l;
+    if (!ReadLevel(l)) return "error no level";
+    int type = -1;
+    for (int t = 0; t < l.count && type < 0; t++)
+        if (CodeOf(Decode(EntryKey(l, t))) == want) type = t;
+    if (type < 0) return "error " + want + " not in this level's table";
+    const uint32_t pm = R32(0x2D0D64);
+    if (!pm) return "error no pickup manager";
+    static uint32_t buf = 0;
+    if (!buf) buf = mem::AllocSystem(64, 16);
+    float m[16];
+    std::memcpy(m, HostPtr(l.player + 0xD0), 64);  // right, up, forward, the eye
+    float v[12] = {m[12] + m[8] * 1.5f, m[13] - 1.0f, m[14] + m[10] * 1.5f, 1, 0, 0, 0, 0, m[8], m[9], m[10], 0};
+    std::memcpy(HostPtr(buf), v, sizeof(v));
+    // (as the hook does: its world model loaded first, and the drop's time for dev_dumpworld)
+    if (!DropHasModel(ctx, pm, uint8_t(type))) return "error no world model for " + want;
+    g_drop_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+    const uint32_t eax = ctx.eax;
+    ctx.eax = pm;
+    uint32_t r = CallGuest(ctx, 0x1E0EB0, {uint32_t(type), buf, buf + 16, buf + 32, 30});
+    ctx.eax = eax;
+    LOGR("weapons: dev drop of %s (type %d) as a pickup at %.2f %.2f %.2f: %08X", want.c_str(), type, v[0], v[1], v[2], r);
+    return "dropped " + want;
 }
 
 // game thread, each menu and HUD tick (hooks.cpp MenuTick)
@@ -1306,8 +1338,15 @@ X86_FUNC(sub_001E0EB0) {
         Return(ctx, 0, 5);
         return;
     }
+    g_drop_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+    LOGR("weapons: weapon %u dropped as a pickup", type);
     __imp__sub_001E0EB0(ctx, base);
 }
+
+namespace weapons {
+int64_t LastDropMs() { return g_drop_ms.load(); }
+}  // namespace weapons
 
 // a level's Guns.bin is in: the world models added for the last level go first
 X86_EXTERN_FUNC(__imp__sub_001D3790);

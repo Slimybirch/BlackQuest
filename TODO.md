@@ -470,6 +470,15 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [ ] magnum: taking a speed loader at the chest with the off hand's grip, held between thumb and fingers (fail):
       it shows only the rounds left from the last load (or one); taken at the chest it should be a full loader of six (user)
 - [ ] magnum: a game animation still takes over the magnum or the hands while it's out (fail): after every shot it
-      plays the hammer clicking back; keep the gun's parts moving (and the sound) but not the arms or hands (user)
+      plays the hammer clicking back; keep the gun's parts moving (and the sound) but not the arms or hands (user).
+      2026-12-01: every arm bone frozen as settled (not relative to the gun hand, which the pull turned): test
 - [ ] magnum: spinning the cylinder by hand: a small buzz as the hand makes contact, and a spin sound (user)
 
+## From the user's run of 2026-11-29 (2026-12-01)
+- [x] G36C stock: modelled from the user's photos (tools/g36stock.py), baked from the gun's texture (user: looks good; 12.5% smaller since)
+- [ ] MP5 fire modes fire alike (user): fixed 2026-12-01 (hooks.cpp keeps single 1, burst 3 a pull): the user's test
+- [ ] HD on, guns unchanged (user): read the "hd: gun list texture" lines; gun skins with no pack image need pairs
+      (the PS2 pack's gun sheets may be laid out differently: match by hand on review sheets)
+- [ ] the invisible fence that blocks the path (HD off; S:\BlackQuest_videos6-12-01\PLAN.md item 4)
+- [ ] magnum's "barrel's end from the muzzle" measures 0.54 m off (the tip finder picks the wrong part); its shots
+      come from the muzzle frame, which lines up: only the log's wrong

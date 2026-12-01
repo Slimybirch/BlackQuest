@@ -2674,3 +2674,73 @@ only the dot (the frame is a quad layer, nothing 3d over it). Not seen yet with 
 - Pistols' cupping hand (user: after the Glock's silencer went on the off hand held nothing, off to the left; the grip took):
   the game parks its left hand away after the attach; VrPoseArms keeps the left hand's bones relative to the gun
   hand while the palms are within 12 cm, and puts them back past 15 cm. Built, not installed.
+- The Glock's off hand takes the pistol's cup (kept from the last pistol held; its own put the hand's top on the gun's
+  bottom, user). Silencers: owned by gun type, not the gun object (a newly picked up AK wouldn't take its own). Installed.
+
+## 2026-12-01: the user's run of 2026-11-29 (built, not installed)
+
+- Glock's cup: the log showed no pistol held that session, so the pistol's snapshot never existed. It's now kept in
+  the app's folder (pistol_cup.bin, written the first time a pistol's taken; "vr arms: the pistol's cup kept/loaded
+  for the glock"). With none yet, the Glock's own off hand moves to where the pistol's sits against its gun hand: the
+  palms logs (PST right 0.193 -0.241 -0.285 left 0.159 -0.302 -0.325; GK1 right 0.078 -0.253 -0.239 left 0.066 -0.290
+  -0.293; the log flips x and z) give +0.022 -0.024 -0.014 in bone space.
+- The silencer on the grenade (video, 00:55:13 on): the game's suppressor is a rigid draw on the gun list; the gun
+  list is carried to the hand by K, and only skinned parts collapse when the gun's away. vulkan.cpp now skips the gun
+  list's own draws while VrGunAway() (the M67's replacement draw and the magazine passes stay).
+- Silencer attach: a segment from 4 cm behind the muzzle to 10 cm ahead (was a 7 cm ball at the muzzle).
+- WA2000: the scope's camera looks down the hand frame's -z (g_scope_a), the shot down the drawn barrel plus the
+  game's scatter (unscoped in VR, so the hip spread). The shot now aims from the muzzle at the scope's line 40 m
+  out (VrScopeAimPoint), no scatter.
+- Barrels: every gun's "barrel against the muzzle's forward" logs along 1.000, 0 deg: shots leave along the barrel.
+- AK +20%: TakeDamage (0x1E74B0) works the damage out inside (0x11D40's result at [esp+0x20], subtracted at
+  0x1E788E). CheatTakeDamage takes a fifth of the health the hit took again; if that kills, the hit runs again from
+  a sliver (its args are only read: re-entered at the saved esp), so the death is the game's.
+- Tactical reload: a fresh magazine from the chest with the old one in is the AK's alone (shells and the revolver as
+  before). MP5: hold_open.
+- Magnum: the shot's hammer pull turns the gun hand bone; the arms were held relative to it. Now every arm bone is
+  held as it was once settled (the root's held at rest, so they stay on the gun).
+- MP5 modes: hooks.cpp logs each trigger pull's shots and the mode byte ([[player+0x2CC]+0xF4]+0x20).
+- HD: the 2026-11-29 dump (1436 textures) matched 444 (CSLS); 175 not in hd_map. Review sheets in
+  S:\BlackQuest_videos6-12-01\hd_review; 31 left out (wrong, or tied in score with a wrong one), 144 added.
+  vulkan.cpp logs each gun list texture once with HD on: "hd: gun list texture <hash> (draw of N indices): the
+  pack's / none in the pack".
+
+## 2026-12-01 (later): the G36C's stock, the Walther's hand, the SPAS's pump
+
+- G36C stock (user's photos of a G36C): tools/g36stock.py, traced at true scale (0.308 mm a px; its front 6.5 cm, the receiver's 6.7), built into vr_stocks.h as kG36Stock* (346
+  triangles): the hinge block and its knuckles on the receiver's back (the old gun dump, gun_ASR_6856: the receiver
+  ends at z -0.113, y 0.024..0.091, 4.2 cm wide; the bore y 0.076; the root bone 75), the body's outline traced off
+  the right side photo at 0.40 mm a px (the real gun's size: the game's G36C is squatter, its grip short), its
+  top on the receiver's top, two windows, the butt plate. Drawn by VrStock on the root as the M16's, baked by
+  BakeStock from the gun's 512 x 256 texture (the handguard's flat underside, texels 350..380 x 185..205).
+- Walther's gripping hand (user: upside down): kAkInGun turned half round the barrel (kWaInGun); its fore-grip 0.26
+  -> 0.16 (SN5 0.25 -> 0.15), 4 inches back toward the player.
+- SPAS's pump (user: the gun pulled down every pump): the two-handed aim turns the barrel onto the off hand; while
+  a shotgun's pump is off home (VrSlide > 0.02) the line between the hands is held as it was before the stroke, in
+  the gun hand's axes.
+- Dev: dev_dumpworld (vulkan.cpp: world meshes first seen after a weapon's dropped, with their constants and
+  texture) and the control channel's droppickup <CODE> (weapons.cpp DevDropPickup: the game's drop 0x1E0EB0, eax
+  the pickup manager *0x2D0D64; type, &position, &velocity, &direction, rounds). A drop at 1.5 m ahead made a
+  pickup (83A09490) but no new world mesh was dumped; the G36C's world model wasn't needed after the user's photos.
+- Fixes after the user's test: the build hadn't regenerated the stock (CMakeLists' vr_stocks.h DEPENDS lacked
+  tools/g36stock.py: the first G36C stock went in, not the traced one); now listed. The Walther's fore-grip went the
+  wrong way: kGrips' fore is measured back from the muzzle, so 0.26 -> 0.36 (SN5 0.25 -> 0.35) is 10 cm toward the
+  handle. A crash on the Walther's first shot (SIGSEGV in our sub_001EEFD0 wrapper): the fire-mode log's
+  [[player+0x2CC]+0xF4]+0x20 read garbage (guest 0xEEE60FD9); its pointers are now checked to be in the heap
+  (0x80000000..0x84000000), mode 255 when not. It would have crashed any gun's first shot.
+- Round 3 (user's videos 20261201-111415 / -111718, in S:\BlackQuest_videos6-12-01): the Walther's hand lay on
+  top of the fore-end, palm down; it and the Glock's now take the M16's own left hand (kM16Left, cups from under,
+  palm up) through F R Q F; the Glock's palm 6.5 cm under the handle; the pistol cup block is the pistol's alone
+  (its pistol_cup.bin and the Glock's fallback shift gone). Walther fore 0.43 (SN5 0.42). G36C stock 12.5% smaller.
+- MP5 modes: the log's mode was read off the player (always 255); the mode is the weapon's ammo record's +0x20
+  ([weapon+0xF4]+0x20, FireModeAnim's note), now logged from there. Its pulls fired 1, 8, 4, 9, 11: the game's
+  semi or burst limit isn't holding in VR; the next run's "a pull fired N in mode M" lines say which mode is which.
+- Round 3, tested on the headset: the Walther's cupping hand is kAkInGun after all (its hand x, the palm's normal,
+  0.97 up the gun's y; the M16's and the half-turned AK's 0.97 down: under the gun palm down, as the user saw); a
+  side-on shot (dev_fakehands_left, by name; two-hand aim off then) shows it under the fore-end, palm up. The Glock
+  takes the same, 6.5 cm under its handle.
+- Fire modes: [weapon+0xF4]+0x20 is 0 fully automatic, 1 burst fire, 2 single shot (dev_strlog's hud words at each
+  dev_modeflip press). With the trigger held (dev_fakehands holds it down) the game fired the MP5 15 a second in
+  every mode: it doesn't keep to the mode in vr. hooks.cpp's sub_001EEFD0 wrapper now does: a pull (VrFireHeld down
+  to up) fires 3 in burst, 1 in single, then the shot's wait is held at 0.05 s until the trigger's let go (not the
+  shotguns, launchers or M203). Re-run: fire only in mode 0, none in 1 or 2 with the trigger never let go.

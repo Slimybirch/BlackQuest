@@ -49,12 +49,16 @@
 namespace app {
 void SetPanelPass(bool on);  // src/common/menu.cpp: imgui is drawing the settings panel's own image
 }
+namespace weapons {
+int64_t LastDropMs();  // weapons.cpp: when a weapon was last dropped as a pickup (steady ms), 0 never
+}
 namespace game {
 float VrViewLift();  // src/game/vr_body.cpp
 bool VrGunPose(float yaw, float pitch, const float* frame, int hand, float* rot, float* pos);  // src/game/vr_gun.cpp
 bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const uint8_t* vb, uint32_t stride,
                 const void* indices, bool index16, uint32_t index_count, int32_t base_vertex);  // vr_gun.cpp: own hands
 bool VrMeleeHidden();  // src/game/vr_body.cpp: a melee swing is on
+bool VrGunAway();      // vr_grenade.cpp: a grenade in the hand, or empty
 bool VrStock(const uint8_t* vb, uint32_t stride, uint32_t vbytes, const void* indices, bool index16, uint32_t count,
              int32_t base, bool strip, const uint8_t*& verts, uint32_t& vbytes_out, const uint16_t*& idx,
              uint32_t& icount);
@@ -754,6 +758,7 @@ struct DrawTextures {
     VkFormat fmt[4] = {};
     uint32_t levels[4] = {1, 1, 1, 1};
     bool hd[4] = {};  // an HD pack image bound in the stage (its own mips always used)
+    uint64_t hash[4] = {};  // the guest texture's pack key (TEXTURES on HD PACK), 0 none
     bool rt[4] = {};
     float k[4] = {1, 1, 1, 1};
     float wide[4] = {};
@@ -3689,6 +3694,7 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     }
     Transition(t.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
+    stages.hash[stage] = t.hash;
     if (t.hash && hd::On()) {
         if (const Image* hd = HdFor(t.hash)) {
             stages.fmt[stage] = hd->fmt;
@@ -3821,6 +3827,14 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
 
     DrawTextures stages;
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
+    if (stereo_ && s.transforms[4][0] == 2.0f && hd::On() && stages.hash[0]) {
+        // the gun list's textures, once each: does the HD pack have them (user 2026-11-29: with HD on the guns
+        // didn't change)
+        static std::set<uint64_t> seen;
+        if (seen.insert(stages.hash[0]).second)
+            LOGR("hd: gun list texture %016llx (draw of %u indices): %s", (unsigned long long)stages.hash[0],
+                 a.index_count, stages.hd[0] ? "the pack's" : hd::g_avail.count(stages.hash[0]) ? "the pack's, loading" : "none in the pack");
+    }
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
     sh.pkey = Hash(&pk, sizeof(pk));
@@ -3863,6 +3877,54 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             if (px.size() >= size_t(pitch) * d.height) ::game::VrDumpGunTexture(d.data, px.data(), pitch, d.width, d.height);
         }
     }
+    // dev_dumpworld: the world list's meshes that first show up after a weapon's dropped as a pickup (its world
+    // model: the G36C's stock, user 2026-12-01), each once with its constants and its texture (dumps/world_*)
+    static const bool dump_world = std::filesystem::exists(app::ExeDir() / "dev_dumpworld");
+    if (dump_world && s.transforms[4][0] != 2.0f && a.index_src && a.index_count && a.buffer_count >= 1 &&
+        a.buffers[0].src && a.buffers[0].stride) {
+        static std::set<uint64_t> before, saved;
+        const uint64_t key = uint64_t(a.index_count) << 16 | a.buffers[0].stride;
+        const int64_t drop = ::weapons::LastDropMs();
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!drop || now < drop + 300) {
+            before.insert(key);
+        } else if (now < drop + 15000 && !before.count(key) && saved.size() < 40 && saved.insert(key).second) {
+            auto dir = app::ExeDir() / "dumps";
+            std::filesystem::create_directories(dir);
+            const std::string stem = "world_" + std::to_string(a.index_count) + "_" + std::to_string(a.buffers[0].stride);
+            if (FILE* f = std::fopen((dir / (stem + ".bin")).string().c_str(), "wb")) {
+                int32_t head[6] = {int32_t(a.buffers[0].bytes / a.buffers[0].stride), int32_t(a.index_count), a.index16,
+                                   a.base_vertex, a.strip, int32_t(a.buffers[0].stride)};
+                std::fwrite(head, sizeof(head), 1, f);
+                std::fwrite(a.buffers[0].src, 1, size_t(head[0]) * a.buffers[0].stride, f);
+                std::fwrite(a.index_src, a.index16 ? 2 : 4, a.index_count, f);
+                std::fwrite(s.vsc.data(), sizeof(s.vsc), 1, f);
+                std::fclose(f);
+            }
+            TextureDesc d;
+            if (s.textures[0] && Describe(s.textures[0], d) && !d.cube && d.depth == 1) {
+                std::vector<uint8_t> px;
+                uint32_t pitch = 0;
+                DecodeLevel(d, 0, 0, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), nullptr, px, pitch);
+                const FormatInfo& fi = Format(d.format);
+                if (fi.compressed) {
+                    std::vector<uint8_t> texels;
+                    DecodeDxt(fi.host, px, pitch, d.width, d.height, 1, texels);
+                    px.swap(texels);
+                    pitch = d.width * 4;
+                }
+                const std::string tn = stem + "_" + std::to_string(d.width) + "x" + std::to_string(d.height) + ".bgra";
+                if (FILE* f = std::fopen((dir / tn).string().c_str(), "wb")) {
+                    for (uint32_t y = 0; y < d.height && size_t(pitch) * (y + 1) <= px.size(); y++)
+                        std::fwrite(px.data() + size_t(pitch) * y, 4, d.width, f);
+                    std::fclose(f);
+                }
+            }
+            LOGR("dev_dumpworld: %s (%u bytes of vertices, %u streams, list %.0f, stereo %d)", stem.c_str(),
+                 a.buffers[0].bytes, a.buffer_count, s.transforms[4][0], int(stereo_));
+        }
+    }
     // everything uploaded before the rendering: a full ring flushes
     VkDeviceSize need = 2 * kUboRange + 1024;
     if (mirror) need += mirror_vbytes + VkDeviceSize(mirror_icount) * 4;
@@ -3884,6 +3946,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     Alloc vc;
     std::array<std::array<float, 4>, 192> hand_mag{}, drop_mag{};  // the extra draws' constants (VrHandMag, VrDropMag)
     bool hand_mag_on = false, drop_mag_on = false, stock_on = false;
+    bool gun_away = false;  // the gun list's own draw not drawn (its rigid parts, the game's silencer, aren't collapsed)
     const uint8_t* stock_v = nullptr;
     const uint16_t* stock_i = nullptr;
     uint32_t stock_vbytes = 0, stock_icount = 0;
@@ -3932,6 +3995,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         vc = Constants(posed.data(), sizeof(posed));
     } else if (stereo_ && s.transforms[4][0] == 2.0f && s.transforms[4][4] == 1.0f) {
         // the gun: its magazine bone moved by a reload by hand
+        // (the gun put away: rigid parts on the gun list, the game's silencer, follow the hand unless skipped: user
+        // 2026-11-29, the silencer drawn on the grenade)
+        gun_away = ::game::VrGunAway();
         auto posed = sv.vsc;
         bool moved = ::game::VrPoseGun(s.transforms[4][2], s.transforms[4][3], &s.transforms[4][5],
                                        reinterpret_cast<float (*)[4]>(posed.data()),
@@ -4219,7 +4285,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             std::fflush(rec);
         }
     }
-    emit(eye_m, nullptr);
+    if (!gun_away || m67_draw) emit(eye_m, nullptr);
     // the extra mesh's buffers, kept for the hand pass (a shotgun's shell is drawn in the hand too)
     Alloc stock_vb{}, stock_ib{};
     uint32_t stock_draw_count = 0;

@@ -2,6 +2,7 @@
 // already has a hook: infinite ammo, rapid fire and no recoil with the weapon's, game speed with the frame time
 #include <algorithm>
 #include <filesystem>
+#include <string>
 
 #include "common/options.h"
 #include "game/layout.h"
@@ -10,6 +11,8 @@
 
 using namespace kernel;
 using namespace layout;
+
+namespace weapons { std::string HeldCode(); }  // weapons.cpp: the gun in hand's code
 
 namespace {
 
@@ -34,6 +37,7 @@ float FullHealth() { return kFullHealth[R32(R32(kGame) + kDifficulty) >= 2]; }
 // One-hit kill: a hit of the player's on another character starts from a sliver of health, any damage kills.
 // A hit that took nothing gives the health back
 constexpr float kSliver = 0.001f;
+constexpr float kAkDamage = 0.2f;  // the AK-47's hits take this much more again
 
 struct Doomed {
     uint32_t who = 0;
@@ -86,9 +90,32 @@ X86_FUNC(sub_001E5FA0) {
 X86_EXTERN_FUNC(__imp__sub_001E74B0);
 // (co-op: coop_npcs.cpp wraps 0x1E74B0 and calls this in the game's place)
 void CheatTakeDamage(X86Context& ctx, uint8_t* base) {
-    Doomed doomed = Doom(ctx.ecx, R32(ctx.esp + 0x18));
+    const uint32_t victim = ctx.ecx, attacker = R32(ctx.esp + 0x18), esp = ctx.esp;
+    Doomed doomed = Doom(victim, attacker);
+    // the AK-47's hits 20% harder (user 2026-11-29): the game works the damage out inside, so the health it took
+    // is taken a fifth again; when that would kill, the hit runs again from a sliver (as one-hit kill), so the
+    // death is the game's own (its args are only read, still on the stack)
+    const std::string held = weapons::HeldCode();
+    const bool ak = !doomed.who && attacker && attacker == Player() && victim != attacker && victim &&
+                    (held == "AK1" || held == "AK5") && !R32(victim + kCharDying);
+    const float before = ak ? G<float>(victim + kCharHealth) : 0;
     __imp__sub_001E74B0(ctx, base);
     Spare(doomed);
+    if (ak && !R32(victim + kCharDying)) {
+        float& health = G<float>(victim + kCharHealth);
+        const float extra = (before - health) * kAkDamage;
+        if (extra > 0 && health > 0) {
+            if (health > extra) {
+                health -= extra;
+            } else {
+                const uint32_t after = ctx.esp;
+                health = kSliver;
+                ctx.esp = esp;
+                __imp__sub_001E74B0(ctx, base);
+                ctx.esp = after;
+            }
+        }
+    }
 }
 
 // A character's animation event (64-bit hash, then a pointer to the character): the throw takes a grenade

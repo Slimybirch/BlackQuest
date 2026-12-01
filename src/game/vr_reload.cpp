@@ -148,8 +148,8 @@ struct GunParts {
     // forward (travel negative), worked only after a shot: forward kTubeStroke at kPumpSpeed opens it, the round
     // goes into its back, back again shuts it. Without one (the rpg) the round goes straight in and it's loaded
     bool launcher = false;
-    // its action holds open on the last round, as the real gun's (user: the m16, g36, wa2000 and pistols); the rest
-    // close on an empty chamber (the ak, mp5, p90; the uzi, mac-10 and m249 fire from an open bolt that rides
+    // its action holds open on the last round, as the real gun's (user: the m16, g36, wa2000, pistols and mp5); the rest
+    // close on an empty chamber (the ak, p90; the uzi, mac-10 and m249 fire from an open bolt that rides
     // forward), a fresh magazine's rounds then waiting for a rack all the same
     bool hold_open = false;
     // the part the lock holds back, when it isn't the slide (the m16's bolt: its charging handle stays home, user);
@@ -203,7 +203,7 @@ GunParts M203() {  // the m16a2 + m203: the m16's, its magazine a little apart
 const GunParts kMp5 = {.mag = 78, .slide = 84, .travel = 0.07f, .mid = {0, -0.032f, 0.094f}, .up = {0, 0.94f, -0.34f},
                        .top = 0.084f, .bottom = -0.104f, .bullets = 81, .rack_bone = 84,
                        .rack = {0.030f, 0.097f, 0.208f}, .hold = 0.05f, .depth = 0.035f, .rack_out = {1, 0, 0},
-                       .rack_len = kKnobLen, .rack_reach = kKnobReach};
+                       .rack_len = kKnobLen, .rack_reach = kKnobReach, .hold_open = true};  // (user 2026-11-29: locks back empty)
 // p90: magazine 78 lying on top (it goes down onto the gun), the handle 81 at the front of its rail
 // (it lies on top and goes in downward: its way into the gun is mesh -y, its top the face against the receiver)
 const GunParts kP90 = {.mag = 78, .slide = 81, .travel = 0.06f, .mid = {0, 0.067f, -0.164f}, .up = {0, -1, 0},
@@ -1594,8 +1594,10 @@ void VrReloadTick() {
         xr::Pulse(1, 0.4f, 0.05f);
         LOGR("vr reload: %s magazine out, reserve %u (ctrl %08X, magazine %08X)", code.c_str(), reserve, a.ctrl, a.ammo);
         PlaySound(code, kUnload);
-    } else if ((state == 1 || state == 0) && grab_edge && chest) {
-        // a fresh one from the chest: into an empty well, or to knock the old one out with (a shell: into the hand)
+    } else if ((state == 1 || (state == 0 && (g_parts.shells || g_parts.revolver || code == "AK1" || code == "AK5"))) &&
+               grab_edge && chest) {
+        // a fresh one from the chest: into an empty well, or to knock the old one out with (a shell: into the hand).
+        // The knock (a tactical reload) is the AK's alone (user 2026-11-29): the rest drop the old one first
         state = state == 1 || g_parts.shells || g_parts.revolver ? 2 : 3;
         xr::Pulse(0, 0.5f, 0.04f);
         if (g_parts.launcher) TestEvent(g_parts.take == kTakeShoulder ? "rocket_taken" : "grenade_taken:" + code);

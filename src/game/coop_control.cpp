@@ -46,6 +46,8 @@ using namespace kernel;
 using layout::kWorld;
 using layout::kWorldPlayer;
 
+std::string DevDropPickup(X86Context& ctx, const std::string& want);  // weapons.cpp (dev)
+
 namespace coop::control {
 
 namespace {
@@ -694,6 +696,10 @@ std::string Run(const std::string& line) {
         else if (c == "pitch") G<float>(ctl + kControllerPitch) = v;
         else G<float>(ctl + kControllerYaw) += v;
         return "ok";
+    }
+    if (c == "droppickup") {  // droppickup <CODE>: that gun dropped as a pickup ahead (its world model)
+        if (a.size() < 2) return "error droppickup <CODE>";
+        return ::DevDropPickup(*g_ctx, a[1]);
     }
     if (c == "rocket") {
         // the player's RPG round from the eye along the view, as the RPG's fire does (0x1E878F): the game's own rocket

@@ -79,6 +79,16 @@ Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay
 - [ ] No rock animation after a shot (confirm)
 
 ## Every gun
+- [ ] Glock: the off hand cups it as on the Pistol, even with no Pistol held first this session (confirm)
+- [ ] A grenade in hand after a silenced gun: no silencer floating with it (confirm)
+- [ ] Silencer goes on with the grip anywhere from just behind the muzzle to 10 cm ahead of it, the AK too (auto: silencer_on; confirm)
+- [ ] WA2000: shots land on the scope's reticle, not to the right (confirm)
+- [ ] AK-47: enemies go down in fewer hits (20% more damage) (confirm)
+- [ ] MP5: its bolt locks back when it runs empty (confirm)
+- [ ] Tactical reload (knocking a magazine out with a fresh one) works on the AK only; other guns need the old one out first (confirm)
+- [ ] Magnum: after a shot the hands and arms don't move; the hammer and its sound still go (confirm)
+- [ ] MP5: switch fire modes and fire a few pulls in each (the log's "a pull fired" lines tell what each mode did) (confirm)
+- [ ] HD textures on: guns change (the log's "hd: gun list texture" lines say which have pack images) (confirm)
 - [ ] M249: the para stock (two bars, one over the other; the oval butt sits in the shoulder) (confirm)
 - [ ] M249: its right side closed (receiver wall, plates, slot, port cover, handguard), matching the left (confirm)
 - [ ] WA2000: its right side solid (the wooden stock, fore-end and receiver), matching the left (confirm)
@@ -92,6 +102,11 @@ Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay
 - [ ] And on the AK (auto: mag_in:AK1, rack:AK1)
 
 ## Stocks
+- [ ] Glock: the off hand under the gun, palm up, the magazine's base on it (confirm)
+- [ ] MP5: each fire mode fires a few pulls (the log then tells which mode fired what) (confirm)
+- [x] G36C: its skeleton stock on the held gun: shape, size and fit on the receiver, shading against the gun (confirm)
+- [ ] Walther: the gripping off hand the right way up, 10 cm nearer the trigger than before (confirm)
+- [ ] SPAS: working the pump doesn't pull the barrel down (confirm)
 - [ ] M16: the stock's shading, colour and size against the receiver (auto: stock:M16; confirm)
 - [ ] M249: the stock's shading, colour and size against the receiver (auto: stock:HVY; confirm)
 - [ ] A stock comes about a second after the gun's drawn, with no hitch (confirm)
@@ -217,3 +232,5 @@ Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay
 - [ ] secondary objective items are picked up by walking over them, also after a co-op join that failed (confirm)
 - [ ] co-op with the PC mod: the headset joins a PC host, and a PC joins the headset's host (confirm)
 - [ ] Glock (any pistol): after putting the silencer on, the off hand's grip cups the gun hand again (confirm)
+- [ ] Glock: the off hand cups the gun hand as on the pistol (after holding the pistol once) (confirm)
+- [ ] a silencer goes on a newly picked up gun of its type (the AK) with the grip at the end of the barrel (confirm)
