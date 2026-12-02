@@ -234,3 +234,5 @@ Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay
 - [ ] Glock (any pistol): after putting the silencer on, the off hand's grip cups the gun hand again (confirm)
 - [ ] Glock: the off hand cups the gun hand as on the pistol (after holding the pistol once) (confirm)
 - [ ] a silencer goes on a newly picked up gun of its type (the AK) with the grip at the end of the barrel (confirm)
+- [ ] Glock: the off hand under the grip, palm up, now closer (3.5 cm down, was 6.5) (confirm)
+- [ ] Walther: the off hand under the fore-end, palm up, fingers wrapping up round it (new rotation, 2026-12-01) (confirm)

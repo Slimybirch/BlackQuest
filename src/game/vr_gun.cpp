@@ -1024,7 +1024,12 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         // the walther's and the glock's gripping hand under the gun, palm up (user 2026-12-01): the AK's (its hand's
         // x, the palm's normal, 0.97 up the gun's y; the AK turned half round and the M16's both had it 0.97 down:
         // under the gun, palm down, as the user saw)
-        const float* in_gun = uzi || free_left ? kPstInGun : kAkInGun;
+        // the walther's (user 2026-12-01, a photo of it in game): {-0.34 0 -0.94 | 0 -1 0 | -0.94 0 0.34} put the back
+        // of the hand on the gun's underside, palm down, fingers forward; so the hand's -x is its fingers, +y its palm.
+        // Turned half round the barrel: palm up under the fore-end, fingers forward
+        static const float kWaInGun[9] = {0.34f, 0.0f, 0.94f, 0.0f, 1.0f, 0.0f, -0.94f, 0.0f, 0.34f};
+        const bool walther = code == "SNR" || code == "SN5";
+        const float* in_gun = uzi || free_left ? kPstInGun : walther ? kWaInGun : kAkInGun;
         const float* left = kM16Left;
         Frame fr;
         std::memcpy(&fr, frame, sizeof(fr));
@@ -1050,8 +1055,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         }
         // the palm at the fore-grip (C before K, x and z flipped into G)
         float want[3], at[3];
-        // (the glock's under its grip, its magazine's base on the palm: 6.5 cm down from the handle)
-        const float under = glock && !free_left ? 0.065f : 0.0f;
+        // (the glock's under its grip, its magazine's base on the palm: 3.5 cm down from the handle; 6.5 left a gap,
+        // user 2026-12-01)
+        const float under = glock && !free_left ? 0.035f : 0.0f;
         for (int i = 0; i < 3; i++) want[i] = fr.grip[i] + fr.fwd[i] * fr.fore - fr.up[i] * under;
         want[0] = -want[0], want[2] = -want[2];
         Apply(hand, rig[0].palm, at);

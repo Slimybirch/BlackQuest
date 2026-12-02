@@ -2744,3 +2744,13 @@ only the dot (the frame is a quad layer, nothing 3d over it). Not seen yet with 
   every mode: it doesn't keep to the mode in vr. hooks.cpp's sub_001EEFD0 wrapper now does: a pull (VrFireHeld down
   to up) fires 3 in burst, 1 in single, then the shot's wait is held at 0.05 s until the trigger's let go (not the
   shotguns, launchers or M203). Re-run: fire only in mode 0, none in 1 or 2 with the trigger never let go.
+
+## 2026-12-01 evening: Glock closer, Walther's hand turned
+- User's run (video 18:25): Glock palm up good but the hand sat away from the gun; Walther's off hand still upside down.
+- The hand bone's axes, read from kPstInGun (the pistol's level, thumb-on-top free hand): x toward the little finger,
+  -y the palm, z the fingers. Read so, kAkInGun has its palm forward (y 0.89 back), which looks wrong from behind
+  whichever way round (the AK turned half round was too). kWaInGun now: palm up (y = -gun y), fingers across to gun -x
+  tipped 20 deg forward, little finger back. Glock's "under" 6.5 -> 3.5 cm.
+- Correction (user's photo, same evening): that kWaInGun gave the back of the hand on the gun's underside, palm down,
+  fingers forward: the hand's -x is the fingers, +y the palm (the reading above was wrong). Turned half round the
+  gun's z: {0.34 0 0.94 | 0 1 0 | -0.94 0 0.34}, palm up, fingers forward.

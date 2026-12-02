@@ -21,17 +21,15 @@
 - Objective text and tips raised into view; closing a tip with A no longer drops the magazine
 - Fixed: a crash switching weapons (the WA2000 after the SPAS)
 - WA2000: shots land where the scope aims
-- Glock: the off hand cups it like the Pistol
 - A silenced gun's silencer no longer floats with a grenade in hand
 - Silencers go on more easily: the grip reaches farther past the muzzle
-- WA2000: shots land on the scope's reticle
 - AK-47: 20% more damage
 - MP5: the bolt locks back when empty
 - Tactical reloads only on the AK-47
 - Magnum: the hands no longer move with the hammer after each shot
 - HD pack: 144 more textures matched
 - G36C: its folding stock on the gun in hand
-- Walther: the off hand the right way up, its grip nearer the trigger
+- Walther: the off hand's grip nearer the trigger
 - SPAS: the gun no longer dips when you pump it
 - Fire modes work: single shot and burst fire fire one and three rounds a pull
 - Glock and Walther: the off hand cups the gun from underneath, palm up
