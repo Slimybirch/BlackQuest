@@ -1,6 +1,8 @@
 // Hooks for default.xbe
 #include <algorithm>
 #include <chrono>
+#include <set>
+#include <string>
 #include <cstring>
 #include <filesystem>
 #include <cmath>
@@ -559,6 +561,74 @@ static bool IsFireClip(const std::string& name) {
     return fired;
 }
 
+// the idle clip's last part, the gun's inspection (the arms bring the gun up, an MP5's magazine pulled to look at),
+// skipped in vr (user 2026-12-01: unneeded with the gun in the hand). Facts from black-pc's notes: every FP_<gun>_S_001
+// is a sequence (+0 low byte 2, the next byte its child count, children's pointers from +0x10) of the plain idle loop
+// and, last, the inspection's leaf (low byte 0x16, its length in frames at +4); the clip's player [ac+0x54] keeps the
+// time in 60 Hz frames at +0x14 (not wrapped: taken modulo the length), the previous at +0x18, the length +0x1C, the
+// node +0x0C. At the inspection's start both times go on to the next loop's
+static bool AnimNum(uint32_t va, float& v, bool& is_int) {
+    uint32_t u = R32(va);
+    if (u < 100000) return v = float(u), is_int = true, true;
+    float f;
+    std::memcpy(&f, &u, 4);
+    if (!(f >= 0 && f < 1e7f)) return false;
+    return v = f, is_int = false, true;
+}
+static void SkipInspection(uint32_t ac) {
+    if (!xr::Active()) return;
+    const std::string name = ReadCString(ac + kAnimName, 13);
+    {
+        static int names = 0;
+        static std::set<std::string> seen;
+        if (names < 40 && seen.insert(name).second) names++, LOGR("weapons: the player's clip %s", name.c_str());
+    }
+    if (name.size() < 7 || name.compare(0, 3, "FP_") != 0 || name.compare(name.size() - 6, 6, "_S_001") != 0) return;
+    auto heap = [](uint32_t a) { return a >= 0x80000000u && a < 0x84000000u; };
+    // (the first build logged nothing: each way out said once, with what it read)
+    static std::set<std::string> why_told;
+    auto out = [&](const char* why, uint32_t a, uint32_t b) {
+        if (why_told.insert(name + why).second)
+            LOGR("weapons: %s inspection not found: %s (%08X %08X)", name.c_str(), why, a, b);
+    };
+    uint32_t pl = R32(ac + kAnimClip);
+    if (!heap(pl)) return out("player", pl, 0);
+    uint32_t node = R32(pl + 0x0C);
+    if (!heap(node) || (R32(node) & 0xFF) != 2) return out("node", node, heap(node) ? R32(node) : 0);
+    // (the clip is a sequence of one sequence, the user's run: 0x102, its length -1.0f; the loop and the inspection
+    // are that one's children): down through lone children to the sequence with two or more, its last the leaf
+    int n = (R32(node) >> 8) & 0xFF;
+    for (int depth = 0; n == 1 && depth < 4; depth++) {
+        uint32_t only = R32(node + 0x10);
+        if (!heap(only) || (R32(only) & 0xFF) != 2) return out("lone child", only, heap(only) ? R32(only) : 0);
+        node = only, n = (R32(node) >> 8) & 0xFF;
+    }
+    if (n < 2) return out("children", R32(node), R32(node + 4));
+    uint32_t last = R32(node + 0x10 + 4 * (n - 1));
+    if (!heap(last) || (R32(last) & 0xFF) != 0x16) return out("leaf", last, heap(last) ? R32(last) : 0);
+    float leaf_f;
+    bool leaf_int;
+    if (!AnimNum(last + 4, leaf_f, leaf_int)) return out("leaf length", last, R32(last + 4));
+    int leaf = int(leaf_f + 0.5f);
+    float total, t;
+    bool total_int, t_int;
+    if (!AnimNum(pl + 0x1C, total, total_int) || !AnimNum(pl + 0x14, t, t_int)) return;
+    static std::set<std::string> told;
+    if (told.insert(name).second)
+        LOGR("weapons: %s idle %.0f frames (%s), inspection %d at the end, time %.1f (%s)", name.c_str(), total,
+             total_int ? "int" : "float", leaf, t, t_int ? "int" : "float");
+    if (leaf <= 0 || total <= leaf || total > 20000) return;
+    float phase = std::fmod(t, total);
+    if (phase < total - leaf - 1) return;
+    float next = t - phase + total;
+    for (uint32_t off : {0x14u, 0x18u}) {
+        if (t_int) W32(pl + off, uint32_t(next));
+        else std::memcpy(HostPtr(pl + off), &next, 4);
+    }
+    static int skipped = 0;
+    if (skipped++ < 10) LOGR("weapons: %s's inspection skipped (%.0f to %.0f)", name.c_str(), t, next);
+}
+
 // A fire clip that ends before the wait does hands over to the idle early: the request would start it again.
 // An idle fading in over a looping fire clip holds it still instead of running it into its next shot
 X86_EXTERN_FUNC(__imp__sub_0017B130);
@@ -567,6 +637,7 @@ X86_FUNC(sub_0017B130) {
     uint32_t from = R32(ac + kAnimFrom);
     uint32_t clip = R32(ac + kAnimClip);
     if (R32(ac + kAnimOwner) != Player() || !clip) return __imp__sub_0017B130(ctx, base);
+    SkipInspection(ac);
     int16_t slot = G<int16_t>(clip + kAnimClipFadeSlot);
     uint32_t fade = clip + kAnimClipFades + slot * kFadeSize;
     __imp__sub_0017B130(ctx, base);

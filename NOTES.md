@@ -2754,3 +2754,93 @@ only the dot (the frame is a quad layer, nothing 3d over it). Not seen yet with 
 - Correction (user's photo, same evening): that kWaInGun gave the back of the hand on the gun's underside, palm down,
   fingers forward: the hand's -x is the fingers, +y the palm (the reading above was wrong). Turned half round the
   gun's z: {0.34 0 0.94 | 0 1 0 | -0.94 0 0.34}, palm up, fingers forward.
+
+## 2026-12-01 late: Glock back, Walther across, idle inspection off
+- User's run (video 22:20, totest_done): Glock under the grip good, wants it 1-2 in back: want - fwd * 0.04 (Frame's
+  fore is ahead of the grip). Walther still wrong (a fist under the wood, fingers forward): a left hand's thumb is +z
+  (-x fingers, +y palm; the photo had the thumb on the gun's right, its -x): now palm up, fingers to gun -x 15 deg
+  forward, thumb forward: {0.966 0 0.259 | 0 1 0 | -0.259 0 0.966}. The run's log had the off hand on the gun only
+  0.8-2 s at a time (released, no reason logged); two-hand aim code unchanged.
+- MP5 fire modes in that run: burst fired 3 a pull, single 1 (the log's "a pull fired"): working.
+- The idle inspection (MP5: magazine pulled and looked at): not a weapon anim (+0xD8 stays 0). Facts from
+  black-pc's NOTES (GPL: facts only): FP_<gun>_S_001 is a sequence of the plain idle loop and, last, the inspection's
+  leaf; the clip player [ac+0x54] +0x14 time in frames (unwrapped), +0x18 previous, +0x1C length, +0x0C node (+0 low
+  byte 2 sequence / 0x16 leaf, next byte children, children's pointers from +0x10, a leaf's length +4).
+  hooks.cpp SkipInspection (in our sub_0017B130 wrapper, the player's clips, vr only) moves both times to the next
+  loop's start when the phase reaches the leaf; logs each clip's numbers once (int or float read by plausibility:
+  unverified) and the first 10 skips.
+- The Walther's grip let go after 1-2 s with the grip held (user): LeftHold let go on one frame of grip < 0.4 or one
+  missed pose (look angles, hands, gun pose: the else branch). Now 0.15 s under 0.4, or 0.3 s without the poses, and
+  each let-go logs "off hand let go: grip N" or "no pose for 0.3 s": the next run's log says which it was.
+- M16 (and M45): the grab zone runs along the handguard, 10 cm toward the muzzle and 20 cm back from the drawn
+  hold (LeftHold's line, as the AK's kAkGrabLonger; user 2026-12-01). BNS left out: its M203 is worked from there.
+- Walther, the fifth look (user 2026-12-01 late): still palm down, and no aim by the off hand. The log had the grip
+  held 10 s (84.7-94.7): the aim was off because g_two_aim wants the Frame's fore >= 0.05 (pistols out) and the
+  Walther's drawn hold is 0.45 - 0.43 = 2 cm ahead of its handle since it moved back: the Walther is let through.
+  GunAxes are (right, up, BACK): z toward the butt (the earlier kWaInGun reasoning had it forward).
+- WaltherCradle: the off hand's turn from the hand's mesh, not the bone's axes: Q = D Mᵀ, M = (palm, thumb side,
+  cross) through F, D = (up, forward, cross). The palm's side from the user's photo (the turn {-0.34 0 -0.94 | 0 -1 0
+  | -0.94 0 0.34} put the palm down: the palm through F has y > 0); the thumb side little -> index knuckle. The log's
+  "walther cradle" lines give the mesh vectors, the check (want near -1) and whether the thumb's root agrees.
+- M16's zone: an M4's handguard, 18 cm back from the drawn hold and none ahead (the 10 cm ahead reached the
+  silencer's zone, user).
+- Why the Walther's off hand never changed (user: "the same as before" through four turns): it's a WorkedGun, and
+  its snapshot of the arms (taken only with the root at rest, off < 1e-3) was put back every frame the root swayed,
+  so the hand kept the turn it had when the snapshot was last taken. Now, while the gun isn't cycling, the gripping
+  off hand is left as posed and its snapshot refreshed. The Glock, not a worked gun, showed each change.
+- WaltherCradle's palm: fingers × thumb side (a left hand's make), checked against kAkInGun (the AK's own left hand,
+  palm up on its handguard) and flipped if it comes out down there. The run's numbers (through F): the thumb side
+  (-0.09 1.00 0.02), the palm +-(0.99 0.09 -0.06).
+- M16's zone: 10-28 cm behind the drawn hold (the user's grips logged 22-28 cm behind; "too far forward" twice).
+- Correction: LeftHold's "along" is on rot's z, and rot carries GunAxes' (right, up, BACK): + is toward the player.
+  The M16 zones were all toward the muzzle (the logged grips "along -22..-28" were 22-28 cm AHEAD of the drawn hold).
+  Now -8..+10 cm (an M4's 18 cm, the 0..18-ahead one moved 10 cm toward the player). (The AK's kAkGrabLonger +0.08
+  then runs toward the player too, not toward the muzzle as its comment says; the user's fine with the AK.)
+- The Walther's off hand as finally drawn is logged every 3 s while gripped ("walther off hand drawn": palm, thumb
+  side, fingers in the gun's axes): the user's next run shows what's on screen, whatever overrides it.
+- Headset test (dev_fakehands, dev_lefton, dev_give_SNR; side-on with dev_fakehands_left): the drawn off hand logged
+  exactly as WaltherCradle meant (palm by the make 0 1 0, thumb side 0 0 -1, fingers 0.99 0 0.17), yet the shot showed
+  the back of the fist on the wood: the make's cross product is mirrored in these coordinates (the AK check, 0.01, and
+  the photo's, -0.09, couldn't tell). D now wants that palm DOWN: the side shot then shows the forearm up under the
+  fore-end and the fingers wrapping up its far side, palm up. (Shots in S:\BlackQuest_videos\2026-12-01\r7.)
+- User's run after that (23:51): still wrong, and a crash on gripping. The run's "walther off hand drawn" had the palm
+  (by the make) down as meant but the thumb side pointing right and the fingers forward: a quarter turn off WaltherCradle,
+  the WorkedGun snapshot's pose (the gun counted as cycling, so the last fix's "not while cycling" still put it back).
+  Now the snapshot never touches the Walther's left hand (ours, from the gun's frame); shotguns keep it on the pump.
+- The crash: SIGSEGV in vkCmdDrawIndexed from Draw's main emit (vulkan.cpp, addr2line on the RelWithDebInfo .so,
+  build b567720e): the upload ring submitted mid-draw. The headroom check ran for gun list draws only; the world's
+  M67 swap uploads after its binds too. Now every stereo draw makes room before binding.
+- dev_fakehands_right (by name): the gun hand pointing right, its right side seen, the hand 0.40 left and 0.60 out so the
+  gun's in frame (two-hand aim off, as dev_fakehands_left). Shots: S:\BlackQuest_videos�6-12-0110.
+
+## 2026-12-02: the Walther's own hold, the game's sniper skin on the scope
+- The Walther gripped takes the game's own left hand again (user: "why not use this gun's original grip"): out of the
+  borrowed-hand block when on, its curl from the pose, the WorkedGun snapshot holding it through cycles as a shotgun's.
+  Free, it's the pistol's like every gun's. WaltherCradle stays but isn't called. Test shots with dev_hidearms (new,
+  by name: the upper arms and forearms shrunk to the wrists, the hands left): the hand cups the fore-end from under,
+  ahead of the magazine, fingers up its right side (r11 in S:\BlackQuest_videos\2026-12-01).
+- The game's sniper overlay is export\frontend\WpnScope.bin (an Apt movie). Its art: a rect table at 0x5120 (u v w h
+  page id, 24 bytes each), then two DXT5 pages, each a 0x80-byte header ("TexturePage0"/"1" at +0x44, width +0x38,
+  height +0x3C) and its pixels: TexturePage0 256x256 (0x5280) is a quarter of the lens's ring (clear middle, teal
+  rim, green band, black past it; the middle at its lower left corner); TexturePage1 64x64 (0x15300): the curve
+  (0,0 64x32), three line pieces (8x16 each at 0/8/16, 32), the arrow (16x16 at 24, 32), two 8x8 marks (0/8, 48).
+- vr_scope.cpp VrScopeSkin reads it from the disc (weapons::DiscFile), finds the pages by name, decodes them and lays
+  out a 512x512 BGRA picture: the ring mirrored whole, the arrow's top at the middle. vulkan.cpp makes it an image once
+  (PixelImage, the first scoped frame) and binds it as the filter's t3; lens2.y 1 says it's there, and the lens takes
+  it over its picture (the lens's edge at 0.9 of the ring's radius) in place of our hairs and posts.
+- dev_fakehands_right (by name) shows the gun's right side.
+- The reticle (user 2026-12-02: the original's screenshot, "right down to the pixel"): measured off it in a script
+  (its dark marks against a 21x21 box mean of the scene, then each mark's box; the circle fitted at 358.8 359.8, r
+  319.3; missed small ticks found on the tick row's profile). vr_scope.cpp keeps those numbers (in the screenshot's
+  pixels): the horizontal line's halves, four tall ticks at 274/312.5/402/441, four small ticks in each gap ~7 px
+  apart, the "^" from its tip (358.2, 361.6), three triangles at y 404/446/487, the vertical line 510-657, the
+  rangefinder's nine ticks, its curve (23 points) and the straight line under it. Drawn black at 0.9 on a 1024 picture
+  (16 samples a texel, each mark over its own texels), the screenshot's circle on the lens's edge. Checked by drawing
+  the same numbers in red over the screenshot: nothing of the original showed past them. The game's arrow sprite
+  isn't used (the screenshot's arrow is the "^").
+- No barrel dot with the WA2000 (user 2026-12-02: distracting in the scope): VrReticle returns false for SNR/SN5.
+- The skin's read failed in later builds: an edit had left "export\frontend\WpnScope.bin" with single backslashes
+  (\f a form feed); now a raw string. The read is tried once a second, 20 times, if it fails. The lines' soft edges
+  showed the ring's colour from its clear middle (teal at alpha 0) as a cyan fringe: blended with straight alpha now.
+- dev_scopeview (by name, with dev_scope_any): the glass large in the middle of each eye for shots through the scope.
+  The headset's screenshots are fisheye: the reticle looks low in them, not in the headset.

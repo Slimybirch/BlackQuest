@@ -1,0 +1,9 @@
+- Glock: the off hand sits a little further back under the grip
+- Walther: the off hand cradles the fore-end palm up
+- No idle weapon inspection in VR (the arms no longer bring the gun up to look at it)
+- The off hand no longer lets go of the gun by itself while the grip is held
+- M16: grip it anywhere along the handguard (clear of the silencer's spot)
+- Walther: the off hand steers the barrel again
+- Fixed: a crash in the renderer when the frame's upload space ran out mid-draw
+- WA2000: the game's own green sniper scope look on the scope's glass, and its own off-hand hold on the fore-end
+- WA2000: no barrel dot (its scope has its own reticle)

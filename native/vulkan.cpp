@@ -71,6 +71,7 @@ float VrVignette();     // vr_body.cpp: the comfort vignette's darkening now, 0.
 bool VrScopeWanted();                    // vr_gun.cpp: a scoped gun held up near the eye
 bool VrScopeEye(xr::EyeView& ev);        // vr_gun.cpp: the scope's view (its camera at the eyepiece, down the barrel)
 bool VrScopeLens(int eye, float* lens);  // vr_gun.cpp: where its glass is in an eye's image (the filter's lens, lens2)
+bool VrScopeSkin(std::vector<uint8_t>& bgra, uint32_t& size);  // vr_scope.cpp: the game's sniper skin for the lens
 bool VrReticle(int eye, float* ret);     // vr_gun.cpp: where the barrel points in an eye's image (the filter's ret)
 bool VrDotColour(float* rgb);            // hud.cpp: the game's crosshair colour now (what it's over)
 bool VrSilencerPose(float* rear, float* front, float* radius);  // vr_silencer.cpp: our silencer, local space
@@ -143,6 +144,7 @@ cbuffer B : register(b1) { float4 uvrect; float4 opts; float4 crt; float4 look; 
 Texture2D img : register(t0);
 Texture2D lut : register(t1);
 Texture2D scope : register(t2);
+Texture2D skin : register(t3);
 SamplerState ls : register(s0);
 SamplerState ps : register(s1);
 struct O { float4 p : SV_Position; float2 uv : TEXCOORD0; };
@@ -207,10 +209,18 @@ float3 Overlay(float2 uv, float3 c) {
             // (the game's gamma ramp, as the eyes' frames have it)
             if (opts.x > 0) v = float3(lut.Sample(ps, float2(v.r, 0.5)).r, lut.Sample(ps, float2(v.g, 0.5)).g, lut.Sample(ps, float2(v.b, 0.5)).b);
             v = Tone(v);
-            float hair = (abs(s.x) < 0.014 || abs(s.y) < 0.014) && r < 0.92 ? 1 : 0;
-            float post_ = abs(s.y) < 0.03 && abs(s.x) > 0.45 && r < 0.92 ? 1 : 0;  // the thick outer posts
-            v *= 1 - max(hair, post_) * 0.95;
-            v *= (1 - smoothstep(0.82, 1.0, r)) * (1 - lens2.x);
+            if (lens2.y > 0) {
+                // the game's own sniper skin (lens2.y: read, t3): its ring, the green band and black past it, and the
+                // arrow; the lens's edge at 0.9 of the ring's radius, so its band shows round the clear middle
+                float4 k = skin.SampleLevel(ls, float2(0.5 + s.x * 0.45, 0.5 - s.y * 0.45), 0);
+                v = lerp(v, k.rgb, k.a);
+                v *= 1 - lens2.x;
+            } else {
+                float hair = (abs(s.x) < 0.014 || abs(s.y) < 0.014) && r < 0.92 ? 1 : 0;
+                float post_ = abs(s.y) < 0.03 && abs(s.x) > 0.45 && r < 0.92 ? 1 : 0;  // the thick outer posts
+                v *= 1 - max(hair, post_) * 0.95;
+                v *= (1 - smoothstep(0.82, 1.0, r)) * (1 - lens2.x);
+            }
             c = v;
         }
     }
@@ -1609,6 +1619,9 @@ private:
     // the scope's view (stereo::kScopeEye): its targets, or the right eye's while it replays; its last picture
     std::unordered_map<uint64_t, Target> scope_targets_;
     Image scope_img_;
+    Image scope_skin_;  // the game's sniper skin for the lens (VrScopeSkin), made once
+    int scope_skin_tries_ = 0;
+    int64_t scope_skin_next_ = 0;
     uint64_t scope_frame_ = 0;  // presents_ when it was kept
     void KeepScope(Target& t);
     // a few seconds' draws, logged: all, world ones, world ones left unmoved; the last world draw's matrices
@@ -3983,7 +3996,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     // bound, its later uploads (the gun's extra mesh, the M67, the hand's and dropped magazine passes) would draw on
     // a command buffer with nothing bound: the driver's null dereference in vkCmdDrawIndexed (user 2026-11-27, a
     // crash switching to the WA2000, its right side a big extra mesh). Room made here, before anything's bound
-    if (stereo_ && s.transforms[4][0] == 2.0f && CurrentFrame().used + kDrawHeadroom > kUploadSize) Submit(true, false);
+    // (every draw, not the gun list's alone: the world's grenade swapped for the M67 uploads after its binds too; the
+    // same crash in vkCmdDrawIndexed, user 2026-12-01, Draw's main emit)
+    if (stereo_ && CurrentFrame().used + kDrawHeadroom > kUploadSize) Submit(true, false);
     if (stereo_ && s.transforms[4][0] == 2.0f && s.transforms[4][4] == 1.0f && IsArms(a.index_count)) {
         auto posed = sv.vsc;
         uint32_t data = s.streams[0].vb ? mem::VirtualFromPhysical(kernel::R32(s.streams[0].vb + 4)) : 0;  // kResData
@@ -4641,6 +4656,21 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
     float lens[8] = {};
     bool scoped = eye_image && scope_img_ && scope_frame_ + 2 >= presents_ &&
                   ::game::VrScopeLens(xr::ImageEye(index), lens);
+    // the game's sniper skin on it, read from the disc once (vr_scope.cpp)
+    // (tried again each second, 20 times: the disc's read failed once on the render thread, user 2026-12-02 test)
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (scoped && !scope_skin_ && scope_skin_tries_ < 20 && now_ms >= scope_skin_next_) {
+        scope_skin_tries_++, scope_skin_next_ = now_ms + 1000;
+        std::vector<uint8_t> px;
+        uint32_t n = 0;
+        if (::game::VrScopeSkin(px, n) && !PixelImage(scope_skin_, px, n * 4, n, n)) LOGR("vulkan: the scope skin's image failed");
+    }
+    if (scoped && scope_skin_) lens[5] = 1;
+    // dev_scopeview (by name): the glass large in the middle of each eye, as with the eye up to the eyepiece, for test
+    // shots through the scope (with dev_scope_any, test hands)
+    static const bool scope_view = std::filesystem::exists(app::ExeDir() / "dev_scopeview");
+    if (scoped && scope_view) lens[0] = 0.5f, lens[1] = 0.5f, lens[2] = 0.32f, lens[3] = 0.32f * 4 / 3, lens[4] = 0;
     // the barrel's reticle (the game's crosshair hidden: hud.cpp)
     float ret[4] = {};
     bool aimed = eye_image && !last_theater_ && ::game::VrReticle(xr::ImageEye(index), ret);
@@ -4776,8 +4806,9 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
         Transition(t->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         Transition(lut_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (scoped) Transition(scope_img_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        const VkImageView views[4] = {t->img.view, lut_.view, scoped ? scope_img_.view : dummy_[0].view, VK_NULL_HANDLE};
-        const VkSampler samplers[4] = {linear_, point_, point_, point_};
+        const VkImageView views[4] = {t->img.view, lut_.view, scoped ? scope_img_.view : dummy_[0].view,
+                                      scoped && scope_skin_ ? scope_skin_.view : VK_NULL_HANDLE};
+        const VkSampler samplers[4] = {linear_, point_, point_, linear_};
         set = Set(views, samplers);
     }
     VkRenderingAttachmentInfoKHR ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR};

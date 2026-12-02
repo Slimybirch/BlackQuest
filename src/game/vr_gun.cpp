@@ -232,6 +232,7 @@ bool HandPose(int h, float* A, float* pos) {
         static const int side = [] {
             // (dev_fakehands_left by name: the app can't read what adb writes in the files)
             if (std::filesystem::exists(app::ExeDir() / "dev_fakehands_left")) return 1;
+            if (std::filesystem::exists(app::ExeDir() / "dev_fakehands_right")) return -1;  // (its right side seen)
             std::ifstream f(app::ExeDir() / "dev_fakehands_side");
             if (!f) return 0;
             std::string w;
@@ -307,7 +308,8 @@ bool HandPose(int h, float* A, float* pos) {
         // dev_fakeleft_low: the left hand down by the hip, off the gun
         static const bool low = std::filesystem::exists(app::ExeDir() / "dev_fakeleft_low");
         const float off[2][3] = {{low ? -0.30f : -0.10f, low ? -0.50f : -0.14f, low ? -0.20f : -0.55f},
-                                 {side ? 0.10f : 0.03f, -0.10f, -0.45f}};
+                                 {side > 0 ? 0.10f : side < 0 ? -0.40f : 0.03f, -0.10f, side < 0 ? -0.60f : -0.45f}};
+        // (pointing right, dev_fakehands_right: the hand to the left and farther, the gun across the view in frame)
         for (int i = 0; i < 3; i++) pos[i] = head[i] + r[i * 3] * off[h][0] + r[i * 3 + 1] * off[h][1] + r[i * 3 + 2] * off[h][2];
         // dev_reload: the left hand where the script puts it (xr::SetDevHands, vr_reload.cpp)
         static const bool script = std::filesystem::exists(app::ExeDir() / "dev_reload");
@@ -403,7 +405,8 @@ bool HandInCamera(float yaw, float pitch, int hand, float* AC, float* hc, bool k
         stock = len > 0.08f && len < 0.9f && along > std::cos(35 * 3.14159265f / 180);
     }
     // (dev_fakehands_left: the gun held side on, not turned to the fake off hand)
-    static const bool side_view = std::filesystem::exists(app::ExeDir() / "dev_fakehands_left");
+    static const bool side_view = std::filesystem::exists(app::ExeDir() / "dev_fakehands_left") ||
+                                  std::filesystem::exists(app::ExeDir() / "dev_fakehands_right");
     if (hand == 1 && !side_view && (stock || (g_two_aim.load(std::memory_order_relaxed) && HandPose(0, L, lp)))) {
         float d0[3] = {-A[2], -A[5], -A[8]}, d1[3] = {lp[0] - hp[0], lp[1] - hp[1], lp[2] - hp[2]};
         float len = std::sqrt(d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]);
@@ -958,6 +961,65 @@ bool VrGunPose(float yaw, float pitch, const float* frame, int hand, float* rot,
 // controller), the shoulders by the head, the elbows bent between (two bones, elbows down and out). The draw keeps
 // the gun's K, so a bone B becomes D⁻¹ Δ D B, D the gun's drawing (G → C: x and z flipped, then K), Δ the change in C
 // mesh: the arms' vertices and indices as drawn, to find the fingers from (once per mesh)
+// the walther's off hand cradling the fore-end (user 2026-12-01), its turn in the gun's axes (GunAxes: x right, y
+// up, z back) from the hand's mesh: the palm's side is the side of the knuckles' and wrist's plane the thumb's root is
+// on (as CurlFingers' geo), the thumb's side the line from the little finger's knuckle to the index's. The bone takes
+// B = F R Q F, so a mesh vector n lands in the gun's axes as Q F n: Q = D Mᵀ, M the mesh's (palm, thumb side, their
+// cross) put through F, D the wanted (up, forward, their cross). Palm up, thumb side forward, the fingers then across
+// to the right, curling up round its right side
+bool WaltherCradle(const ArmRig& a, const HandFingers& hf, float* Q) {
+    float lat[3], mid[3] = {}, v[3], pn[3], th[3];
+    for (int j = 0; j < 3; j++) lat[j] = hf.f[1].pivot[0][j] - hf.f[4].pivot[0][j];
+    for (int i = 1; i < 5; i++)
+        for (int j = 0; j < 3; j++) mid[j] += hf.f[i].pivot[0][j] * 0.25f;
+    for (int j = 0; j < 3; j++) v[j] = mid[j] - a.wrist[j], th[j] = hf.f[0].pivot[0][j] - mid[j];
+    // the palm's side by a left hand's make: palm = fingers × thumb side (palm down, fingers forward, thumb right).
+    // (The photo's turn gave the palm's up -0.09 on the user's run: it can't tell; the thumb's root, logged, disagreed
+    // with it. The AK's own left hand, read so, cradles its handguard palm up, fingers right, as a real one does)
+    Cross(v, lat, pn);
+    const bool thumb_side = pn[0] * th[0] + pn[1] * th[1] + pn[2] * th[2] >= 0;
+    // checked against the AK's own left hand on its handguard (kAkInGun, measured: the game draws it palm up there):
+    // the palm through F, put through it, must come out with y > 0, else the coordinates are mirrored to the make
+    // above and the palm's the other side
+    const float ak[9] = {0.0351f, -0.4000f, -0.9158f, 0.9743f, 0.2173f, -0.0576f, 0.2220f, -0.8903f, 0.3974f};
+    const float ak_up = ak[3] * -pn[0] + ak[4] * pn[1] + ak[5] * -pn[2];
+    if (ak_up < 0)
+        for (float& x : pn) x = -x;
+    // through F (x and z flipped), then an orthonormal (palm, thumb side, palm × thumb side)
+    float m0[3] = {-pn[0], pn[1], -pn[2]}, m1[3] = {-lat[0], lat[1], -lat[2]}, m2[3];
+    float n0 = std::sqrt(m0[0] * m0[0] + m0[1] * m0[1] + m0[2] * m0[2]);
+    if (n0 < 1e-6f) return false;
+    for (float& x : m0) x /= n0;
+    float d = m1[0] * m0[0] + m1[1] * m0[1] + m1[2] * m0[2];
+    for (int j = 0; j < 3; j++) m1[j] -= m0[j] * d;
+    float n1 = std::sqrt(m1[0] * m1[0] + m1[1] * m1[1] + m1[2] * m1[2]);
+    if (n1 < 1e-6f) return false;
+    for (float& x : m1) x /= n1;
+    Cross(m0, m1, m2);
+    // wanted: the palm (as the make reads it) DOWN (0 -1 0), thumb side forward (0 0 -1), their cross (1 0 0). Drawn
+    // with it up (logged so: "walther off hand drawn", palm 0 1 0) the hand showed its back to the wood, knuckles up,
+    // in the user's runs and a side-on test shot: the mesh's coordinates are mirrored to a real left hand's make, so
+    // the numbers' "down" is the real palm up. Half a turn about the barrel from that
+    const float D[3][3] = {{0, -1, 0}, {0, 0, -1}, {1, 0, 0}};  // columns: D[k] is column k
+    const float* M[3] = {m0, m1, m2};
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) Q[i * 3 + j] = D[0][i] * M[0][j] + D[1][i] * M[1][j] + D[2][i] * M[2][j];
+    static bool told = false;
+    if (!told) {
+        told = true;
+        float up = 0;
+        for (int j = 0; j < 3; j++) up += Q[3 + j] * m0[j];  // the palm's y in the gun's axes: 1 when up
+        // (the photo's turn gives the palm's up -m0.y: near -1 is a clear read; near 0 the photo can't tell)
+        LOGR("vr arms: walther cradle check: the make's palm on the AK %s (%.2f); the photo's turn gives the palm's up "
+             "%.2f; the thumb's root %s", ak_up < 0 ? "down: flipped" : "up", ak_up, -m0[1],
+             thumb_side == (ak_up >= 0) ? "agrees" : "disagrees");
+        LOGR("vr arms: walther cradle: palm %.2f %.2f %.2f, thumb side %.2f %.2f %.2f (mesh, through F); the palm's up "
+             "in the gun %.2f; Q %.3f %.3f %.3f | %.3f %.3f %.3f | %.3f %.3f %.3f", m0[0], m0[1], m0[2], m1[0], m1[1],
+             m1[2], up, Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6], Q[7], Q[8]);
+    }
+    return true;
+}
+
 bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const uint8_t* vb, uint32_t stride,
                 const void* indices, bool index16, uint32_t index_count, int32_t base_vertex) {
     float kr[9], kp[3];
@@ -1007,7 +1069,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
     // only while the hand grips the gun
     const bool free_left = !g_left_on.load(std::memory_order_relaxed);
     const bool glock = code == "GK1" || code == "GK5";
-    if (code == "SMG" || code == "SM5" || code == "SNR" || code == "SN5" || glock || free_left) {
+    // (the walther gripped: the game's own left hand on it, user 2026-12-02 "why not use this gun's original grip";
+    // ours, WaltherCradle, never looked right to the user. Free, it's the pistol's like every gun's)
+    if (code == "SMG" || code == "SM5" || glock || free_left) {
         static const float kM16Left[9] = {0.0351f, 0.5319f, -0.8461f, -0.9744f, 0.2062f, 0.0892f,
                                           0.2219f, 0.8213f, 0.5255f};
         // the uzi (one-handed, user 2026-11-25): its free off hand as the pistol's, the pistol's left hand in the gun's
@@ -1027,9 +1091,15 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         // the walther's (user 2026-12-01, a photo of it in game): {-0.34 0 -0.94 | 0 -1 0 | -0.94 0 0.34} put the back
         // of the hand on the gun's underside, palm down, fingers forward; so the hand's -x is its fingers, +y its palm.
         // Turned half round the barrel: palm up under the fore-end, fingers forward
-        static const float kWaInGun[9] = {0.34f, 0.0f, 0.94f, 0.0f, 1.0f, 0.0f, -0.94f, 0.0f, 0.34f};
+        // (user 2026-12-01 late: still wrong, a fist under the wood, fingers forward.) A left hand's thumb is +z (-x the
+        // fingers, +y the palm; the photo's thumb was on the gun's right, its -x). The fore-end in the palm: palm up,
+        // fingers across to the right (gun -x) 15° forward, wrapping up its right side, the thumb forward along its left
+        static const float kWaInGun[9] = {0.966f, 0.0f, 0.259f, 0.0f, 1.0f, 0.0f, -0.259f, 0.0f, 0.966f};
         const bool walther = code == "SNR" || code == "SN5";
         const float* in_gun = uzi || free_left ? kPstInGun : walther ? kWaInGun : kAkInGun;
+        // (user 2026-12-01, the fourth try: still palm down. The bone's axes can't be read off the game's poses; the
+        // turn comes from the hand's mesh instead, WaltherCradle: its palm up, its thumb's side forward)
+
         const float* left = kM16Left;
         Frame fr;
         std::memcpy(&fr, frame, sizeof(fr));
@@ -1058,7 +1128,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         // (the glock's under its grip, its magazine's base on the palm: 3.5 cm down from the handle; 6.5 left a gap,
         // user 2026-12-01)
         const float under = glock && !free_left ? 0.035f : 0.0f;
-        for (int i = 0; i < 3; i++) want[i] = fr.grip[i] + fr.fwd[i] * fr.fore - fr.up[i] * under;
+        // (and 4 cm back toward the player: user 2026-12-01 late, 1-2 inches; the frame's fore is ahead of the grip)
+        const float back = glock && !free_left ? 0.04f : 0.0f;
+        for (int i = 0; i < 3; i++) want[i] = fr.grip[i] + fr.fwd[i] * (fr.fore - back) - fr.up[i] * under;
         want[0] = -want[0], want[2] = -want[2];
         Apply(hand, rig[0].palm, at);
         for (int i = 0; i < 3; i++) hand.m[i * 4 + 3] = want[i] - at[i];
@@ -1113,8 +1185,19 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         } else if (have) {
             // the free off hand keeps its own rest (user 2026-11-26: a shell taken, the hand turned 90°: the
             // snapshot held it as it was on the fore-end)
-            for (int k = 3; k < 44; k++)
-                if (!free_left || 3 * k < rig[0].hand || 3 * k > rig[0].finger_hi) SetBone(c, 3 * k, Compose(hold, rel[k]));
+            // the gripping off hand, too, while the gun isn't cycling: the root's idle sway (off >= 1e-3) kept the
+            // snapshot on, and it put back whatever turn the hand had when it was taken, so no turn of ours for the
+            // walther's off hand ever showed (user 2026-12-01: "the same as before", four times). Its snapshot is
+            // kept fresh instead, for the cycles
+            // (and while it cycles too: the user's run logged the hand a quarter turn off ours, the snapshot's, the
+            // gun counted as cycling. The walther's hold is ours, set from the gun's frame, not its rocking root: it
+            // needs none. A shotgun's gripping hand is the game's own on the pump and keeps it)
+            const bool our_hold = false;  // (the walther's gripping hand is the game's again, 2026-12-02: kept, as a shotgun's)
+            for (int k = 3; k < 44; k++) {
+                const bool left_hand = 3 * k >= rig[0].hand && 3 * k <= rig[0].finger_hi;
+                if (left_hand && (free_left || our_hold)) continue;
+                SetBone(c, 3 * k, Compose(hold, rel[k]));
+            }
         }
     }
     // a pistol's cupping hand: the game's left hand on it, relative to the gun hand, kept while it's there (palms within
@@ -1220,7 +1303,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
                 }
                 for (int i = 0; i < 5; i++) eased[h][i] += (want[i] - eased[h][i]) * k;
                 // the guns whose game left hand is borrowed (uzi, walther): the curl's direction from the mesh
-                const bool borrowed = h == 0 && (code == "SMG" || code == "SM5" || code == "SNR" || code == "SN5");
+                // (the walther gripped: its own hand again, 2026-12-02: its pose's curl; free, the pistol's pose: the mesh's)
+                const bool borrowed = h == 0 && (code == "SMG" || code == "SM5" ||
+                                                 ((code == "SNR" || code == "SN5") && !g_left_on.load(std::memory_order_relaxed)));
                 CurlFingers(c, rig[h], found->second[h], eased[h], held || h == 1, borrowed, code);
             }
         }
@@ -1387,6 +1472,59 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
             g_pinch_ok.store(true, std::memory_order_relaxed);
         }
     }
+    // the walther gripped: the off hand as finally drawn, in the gun's axes (x right, y up, z back), every 3 s: its
+    // palm, thumb side and fingers from the mesh (the cradle's check, from the user's own runs)
+    if (g_left_on.load(std::memory_order_relaxed) && (code == "SNR" || code == "SN5") &&
+        found != g_fingers.end() && found->second[0].ok) {
+        static int64_t next = 0;
+        if (SteadyMs() >= next) {
+            next = SteadyMs() + 3000;
+            const HandFingers& hf = found->second[0];
+            const ArmRig& a = rig[0];
+            float lat[3], mid[3] = {}, v[3], pn[3];
+            for (int j = 0; j < 3; j++) lat[j] = hf.f[1].pivot[0][j] - hf.f[4].pivot[0][j];
+            for (int i = 1; i < 5; i++)
+                for (int j = 0; j < 3; j++) mid[j] += hf.f[i].pivot[0][j] * 0.25f;
+            for (int j = 0; j < 3; j++) v[j] = mid[j] - a.wrist[j];
+            Cross(v, lat, pn);
+            Frame fr;
+            std::memcpy(&fr, frame, sizeof(fr));
+            float R[9];
+            GunAxes(fr, R);
+            Aff h = Bone(c, a.hand);
+            const float F[3] = {-1, 1, -1};
+            auto in_gun = [&](const float* m, float* o) {  // Rᵀ F B m
+                float b[3];
+                for (int i = 0; i < 3; i++) b[i] = F[i] * (h.m[i * 4] * m[0] + h.m[i * 4 + 1] * m[1] + h.m[i * 4 + 2] * m[2]);
+                for (int k = 0; k < 3; k++) o[k] = R[k] * b[0] + R[3 + k] * b[1] + R[6 + k] * b[2];
+                Normalize(o);
+            };
+            float gp[3], gt[3], gf[3];
+            in_gun(pn, gp);
+            in_gun(lat, gt);
+            in_gun(v, gf);
+            LOGR("vr arms: walther off hand drawn, in the gun (x right, y up, z back): palm (fingers x thumb side) %.2f %.2f "
+                 "%.2f, thumb side %.2f %.2f %.2f, fingers %.2f %.2f %.2f", gp[0], gp[1], gp[2], gt[0], gt[1], gt[2], gf[0],
+                 gf[1], gf[2]);
+        }
+    }
+    // dev_hidearms (by name): the upper arms and forearms shrunk to nothing at the wrists, the hands alone left, to
+    // see a hand on a gun in test shots (user 2026-12-02)
+    static const bool hide_arms = std::filesystem::exists(app::ExeDir() / "dev_hidearms");
+    if (hide_arms)
+        for (int h = 0; h < 2; h++) {
+            const ArmRig& a = rig[h];
+            float w[3];
+            Apply(Bone(c, a.hand), a.wrist, w);
+            Aff z = kIdentityAff;
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) z.m[i * 4 + j] = 0;
+                z.m[i * 4 + 3] = w[i];
+            }
+            SetBone(c, a.upper, z);
+            for (int k = 0; k < 2; k++)
+                if (a.fore[k] >= 0) SetBone(c, a.fore[k], z);
+        }
     // dev_fakehands: the free off hand's thumb and fingers in its controller's axes (x right, y its top, z back),
     // the wrist to the thumb's last joint and to the middle finger's knuckle: to set its roll by
     static const bool dev_hands = std::filesystem::exists(app::ExeDir() / "dev_fakehands");
@@ -3273,6 +3411,7 @@ bool VrHandMag(float yaw, float pitch, const float* frame, float (*c)[4]) {
 // barrel along the line between the hands
 float g_fore_at[3];  // where the off hand takes the gun, C (game thread; dev_reload goes there)
 bool g_fore_ok = false;
+static int64_t g_pose_lost = 0;  // when the poses LeftHold needs were first missed (0: they're there)
 void LeftHold(const Frame& f) {
     float yaw, pitch, rot[9], pos[3], AC[9], hc[3];
     xr::Hand hand[2];
@@ -3297,8 +3436,14 @@ void LeftHold(const Frame& f) {
         }
         // the AK's zone a little longer toward the muzzle, not moved (user 2026-11-27): a line from the point on
         // along the barrel, the hand measured from its nearest place on it
-        const float longer = back < 0 ? kAkGrabLonger : 0;
-        float along = std::clamp(gv[0] * rot[2] + gv[1] * rot[5] + gv[2] * rot[8], 0.0f, longer);
+        // the M16's along its handguard (user 2026-12-01: grip it anywhere on it), an M4's long (18 cm, 7 in). "along"
+        // is on rot's z, GunAxes' BACK: + toward the player. From 8 cm ahead of the drawn hold (its fore-grip 0.28 m
+        // back from the muzzle) to 10 cm behind it: the 0..18 cm ahead the user found too far forward, moved 10 cm
+        // (4 in) toward the player (user: "the whole grip point"; the last try went the wrong way, to 10-28 ahead)
+        const std::string held = HeldGunCode();
+        const bool m16 = held == "M16" || held == "M45";
+        const float longer = back < 0 ? kAkGrabLonger : m16 ? 0.10f : 0, shorter = m16 ? -0.08f : 0;
+        float along = std::clamp(gv[0] * rot[2] + gv[1] * rot[5] + gv[2] * rot[8], shorter, longer);
         for (int i = 0; i < 3; i++) d2 += (gv[i] - rot[i * 3 + 2] * along) * (gv[i] - rot[i * 3 + 2] * along);
         // the hand from the grab point in the gun's axes (cm: x side, y up, z along the barrel), for each press
         for (int k = 0; k < 3; k++) g_grab_off[k] = 100 * (rot[k] * gv[0] + rot[3 + k] * gv[1] + rot[6 + k] * gv[2]);
@@ -3321,17 +3466,31 @@ void LeftHold(const Frame& f) {
         static const bool no_carry = std::filesystem::exists(app::ExeDir() / "dev_nocarry");  // (the fix's test)
         const bool take = press || (carry && !no_carry && !VrMagInHand() && !VrSlideHeld());
         // hold (the default): held while the grip is; toggle (VR settings): the next press lets go
+        // (a grip held all along let go of the walther after 1-2 s, user 2026-12-01: let go only once the grip's been
+        // under 0.4 for 0.15 s, and say why)
         bool toggle = Opt().vr_grip_toggle;
-        if (on && (toggle ? press : g < 0.4f)) {
+        static int64_t low_since = 0;
+        if (g >= 0.4f) low_since = 0;
+        else if (!low_since) low_since = NowMs();
+        const bool released = toggle ? press : low_since && NowMs() - low_since >= 150;
+        static const bool held_on = std::filesystem::exists(app::ExeDir() / "dev_lefton");  // (test hands: no let go)
+        if (on && released && !held_on) {
             on = false;
+            LOGR("vr gun: off hand let go: grip %.2f%s", g, toggle ? " (toggle press)" : "");
         } else if (!on && take && near) {
             on = true, carry = false;
             xr::Pulse(0, 0.5f, 0.04f);
         }
         static const bool fake_on = std::filesystem::exists(app::ExeDir() / "dev_lefton");  // held on, no hands
         if (fake_on) on = true;
+        g_pose_lost = 0;
     } else {
-        on = false;
+        // a pose missed for a frame or two (the look angles, the hands, the gun's pose) doesn't let go: 0.3 s does
+        if (!g_pose_lost) g_pose_lost = NowMs();
+        if (on && NowMs() - g_pose_lost >= 300) {
+            on = false;
+            LOGR("vr gun: off hand let go: no pose for 0.3 s (flags %d)", int(f.flags));
+        }
         g_left_fore.store(1e9f, std::memory_order_relaxed);
     }
     // a magazine in the off hand, or the slide in it: it can't hold the gun as well. The reload's zones (the magazine,
@@ -3350,7 +3509,11 @@ void LeftHold(const Frame& f) {
         told_on = on;
     }
     g_left_on.store(on);
-    g_two_aim.store(on && f.fore >= 0.05f);  // a pistol's hands are too close to aim by
+    // (the walther's drawn hold is 2 cm ahead of its handle since it moved back, user 2026-12-01: it lost its aim by
+    // the off hand; the line is the controllers', far enough apart)
+    const std::string aim_code = HeldGunCode();
+    const bool walther = aim_code == "SNR" || aim_code == "SN5";
+    g_two_aim.store(on && (f.fore >= 0.05f || walther));  // a pistol's hands are too close to aim by
     // the left grip isn't the game's white button while it holds or is about to take something
     xr::TakeLeftGrip(on || near || VrRacking() || VrMagInHand());
 }
@@ -3864,6 +4027,11 @@ void VrWallTick(X86Context& ctx) {
 // in the hand, a melee swing on, or RETICLE off
 bool VrReticle(int eye, float* ret) {
     if (!Opt().vr_reticle || VrMeleeHidden()) return false;
+    {
+        // not with the sniper rifle: its scope has its own reticle, and the dot sat in the scope's view (user 2026-12-02)
+        std::lock_guard lock(g_lock);
+        if (g_code == "SNR" || g_code == "SN5") return false;
+    }
     float A[9], p[3];
     {
         std::lock_guard lock(g_scope_lock);
