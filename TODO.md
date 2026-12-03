@@ -495,3 +495,11 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       see "later" above; check each gun) mirrored to the right as the real gun has it, with its ejection to match
 - [ ] mission 1's pistol started empty (user 2026-12-02): built a load from the reserve for a gun first held empty in a
       level's first 30 s, and the kept slides dropped at a level's start: the user's test (the log says which it was)
+
+## On-device build (2026-12-03, ondevice/, app/build.gradle -Pondevice; NOTES "the game built on the headset")
+- [x] compile test on the Quest 3: 191.7 s for recompile + compile + link (6 jobs, with -g)
+- [x] host kit (CMake BLACKQUEST_ONDEVICE), the build screen and service, the headset's link, HD conversion; pc checks
+- [ ] headset: first launch build, play, rebuild after an update, HD conversion (TOTEST.md)
+- [x] decide with the user: the on-headset apk may be published once check_apk.py finds no game files (2026-12-03)
+- [ ] the Builder's upscaled textures (textures_upscaled) on the headset: not made there (needs the upscaler)
+- [ ] release: package.py doesn't include the llvm build; who builds and ships the -Pondevice apk

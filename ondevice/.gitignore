@@ -1,0 +1,6 @@
+# gradle's caches and outputs; the toolchain, staged assets and apk go to ../out/ondevice
+/.gradle/
+/app/build/
+/app/.cxx/
+/build/
+local.properties

@@ -1,0 +1,2 @@
+- The game can be built on the headset itself: install the on-device APK, put Black.iso in /storage/emulated/0/Black, open it and allow file access; it builds the game from your disc in about 3 minutes, then plays (no PC needed)
+- HD textures can be converted on the headset: copy the HD Reimagined pack's folder into /storage/emulated/0/Black (now or later) and tap Convert HD textures on the build screen

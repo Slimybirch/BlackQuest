@@ -6,9 +6,10 @@ statically recompiled to C++ with [XboxXBE-Recomp](https://github.com/TGP482/Xbo
 with OpenXR for the headset and Vulkan for drawing.
 
 > [!IMPORTANT]
-> This repository contains **no game data and no game code**. Every player builds their own APK on their own PC
-> from their own disc of *Black* for the original Xbox. No APK is ever published, and the one you build contains
-> code recompiled from your disc: keep it to yourself.
+> This repository contains **no game data and no game code**. The game is always built from your own disc of
+> *Black* for the original Xbox: on the headset by the published on-headset APK (it holds only the build tools and
+> BlackQuest's own code, checked for game files before each release), or on your PC by the Builder. An APK built on
+> your PC contains code recompiled from your disc: keep it to yourself.
 
 BlackQuest is in development. *Black* is a trademark of its respective owners; this project is not affiliated with
 or endorsed by them.
@@ -71,6 +72,27 @@ The settings panel, with the VR settings and cheats, opens beside the game's own
 You need a Windows PC with about 15 GB free, your *Black* disc dumped to an `.iso` (USA or Europe release; region
 patched dumps are fine; an XISO or a full disc dump both work, and a dump named `.xiso` only needs renaming to
 `.iso`), and a Quest 3 in [developer mode](https://developers.meta.com/horizon/documentation/native/android/mobile-device-setup/).
+
+### On the headset alone: the on-device APK
+
+No PC build needed: the headset recompiles and compiles the game from your disc itself, at the first launch.
+
+1. Copy your disc image to the headset as `/storage/emulated/0/Black/Black.iso` (the `Black` folder at the top of its
+   storage; a `default.xbe` there works too). USA or Europe release.
+2. Install the on-device APK (`BlackQuest-OnDevice.apk`) and start **BlackQuest** from the Library's
+   **Unknown Sources**.
+3. Allow **file access** when asked (the build screen's **File access** button opens the setting).
+4. Wait: the build starts by itself and takes about 3 to 5 minutes. The game starts when it's done. You can take
+   the headset off meanwhile; the build keeps going. After an update of the APK it builds again the same way.
+
+**HD textures** (optional, and they can be added any time later): copy the *BLACK HD Reimagined* pack's folder
+(the one with `SLUS-21376` in it) into `/storage/emulated/0/Black`, open BlackQuest, tap anywhere on the build
+screen during its countdown to stay there, and tap **Convert HD textures** (a minute or so; ticked, *Also convert the
+HD textures* does it with the first build). Then turn them on in the game: **VR SETTINGS > TEXTURES > HD PACK**.
+
+The log of each build and conversion is in `Android/data/com.slimybirch.blackquest/files/logs`. How it works and
+how the APK is made: [ondevice/README.md](ondevice/README.md). The Builder below is the other way, building on
+your PC.
 
 ### The easy way: BlackQuest Builder
 

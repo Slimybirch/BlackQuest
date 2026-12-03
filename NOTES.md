@@ -2966,3 +2966,51 @@ the gun hand 0.06.
   (> 2 cm), no further forward than the face (back > -3 cm), above -25 cm, within 50 cm (vr_body.cpp VrControls).
   Each right grip press logs "vr body: right grip at right/back/up ... from the head" and which it was.
 
+## 2026-12-03: the game built on the headset (-Pondevice), the HD pack converted there
+- The question first (ondevice/README.md's compile test, `com.slimybirch.blackquest.compiletest`): clang 19.1.7 and
+  lld built from llvm-project's release source with the NDK (ondevice/scripts/llvm-android.bat: arm64, android-29,
+  c++_static, AArch64 only, stripped; needs only libc/libm/libdl), xbe_recomp built the same way
+  (ondevice/recomp/CMakeLists.txt). On the Quest 3 (6 jobs, clean, with -g): recompile 3.6 s, compile 186.6 s, link
+  0.4 s, 191.7 s in all; no throttling; lowest MemAvailable 2.7 GB; the biggest clang 432 MB. Executables run from
+  nativeLibraryDir (shipped as lib<name>.so, extractNativeLibs) and through a symlink too.
+- Only generated/game is the game's: image_symbols.h is config/game.toml's names and addresses, tools/stocks.py's
+  meshes are hand made, the xbe is read for the sha1 only. So `app/build.gradle -Pondevice` (CMake
+  BLACKQUEST_ONDEVICE, default off) builds everything else on the pc as `main_host`, a static library with the same
+  sources and flags as libmain.so, and writes the host kit (BLACKQUEST_HOSTKIT_DIR): libblackhost.a and glslang's
+  archives (debug info stripped), image_symbols.h and europe.patch. A stub, libblackquest_deps.so, links SDL3 and the
+  openxr loader so they (and libc++_shared) are packed; libblackquest_spawn.so starts the tools (posix_spawn, wait4's
+  rusage). The headset links libmain.so itself: the generated objects, the host as a --whole-archive (so every JNI
+  entry point and host override stays), glslang, the apk's libSDL3.so/libopenxr_loader.so/libc++_shared.so from
+  nativeLibraryDir, with the pc link's own flags (--no-undefined, --fatal-warnings, --gc-sections, 16 KB pages). A
+  static link keeps the weak generated sub_X losing to the host's strong ones, as in the pc build; a split into two
+  shared libraries would have needed the host's overrides to win over a dlopen'd library's own weak definitions,
+  which the dynamic linker's lookup order doesn't give.
+- On the pc (ondevice/scripts/verify_game_pc.py, the NDK's windows clang/lld on the same lines): the 65 sources
+  compile, libmain.so links (22.6 MB, no -g) with nothing undefined that its NEEDED libraries don't define, and its
+  exported symbols are the pc build's (bar the local-only flat-test code).
+- The game's compile has no -g (the pc build's -g is stripped from the apk anyway, and it's a third of the time).
+- The app (-Pondevice): ondevice.BuildActivity is the launcher (a 2D panel). Not built, or built by another
+  toolchain (files/game/stamp's first word against assets/toolchain.ver, a hash of the archive with the host kit in
+  it, so an update with another host rebuilds), it starts the build by itself once all files access is allowed:
+  BuildService (foreground, partial wake lock) runs GameBuilder: the toolchain unpacked to files/tc, default.xbe from
+  the Black folders, the app's assets or a disc image (Xdvdfs.java, tools/xdvdfs.py's reader), a Europe xbe
+  converted (EuropePatch.java, ConvertEurope's format) and the cert sha1 checked; xbe_recomp; the recompile's
+  image_symbols.h checked against the host's; clang per partition (one job per core, fewer when free memory is
+  short); lld to files/game/libmain.so; then the sources and objects deleted. Built, the screen starts the game after
+  a 4 s countdown that a tap stops (Play, Build the game, Rebuild from scratch, Convert HD textures, Stop, Licenses).
+  BlackActivity (BuildConfig.ONDEVICE) loads SDL3 and that libmain.so (System.load; SDL's getMainSharedObject is
+  that path); without it, it hands over to the build screen. BlackActivity keeps the VR category (MAIN, no LAUNCHER).
+- HD on the headset: HdConvert.java is builder/HdPack.cs's Convert (DDS levels kept from the cap down, the others
+  shrunk, mipped, BC3-encoded; c#'s Math.Round as rint). HdJob finds the pack (a SLUS-21376 or replacements folder
+  with .dds in it, up to 3 folders under a Black folder) and writes textures_hd beside the settings (the loader's
+  folder), skipping files already newer than their source, written beside and renamed. On the pc
+  (ondevice/scripts/HdCompare.java, java's PNG decoder in android's place) all 563 pairs are byte-identical to
+  HdPack.Convert's output (cap 1024). The Builder's upscaled textures (textures_upscaled) aren't made on the headset.
+- TOTEST.md is built into the host (vr_totest.cpp), so any change to it is a new host kit and a rebuild on the
+  headset after the update (a few minutes).
+- Logs: Android/data/com.slimybirch.blackquest/files/logs/game-build-*.log and hd-textures-*.log (and -latest.log).
+- adb: `am start -n com.slimybirch.blackquest/.ondevice.BuildActivity -e run clean|resume [--ei jobs N] [-e hd 1]`;
+  `-e hd 1` alone converts the textures; `--ez stay true` stays on the screen.
+- Build it: ondevice/build-game.bat (after ondevice/build.bat's llvm build). The licenses of all it carries go in
+  assets/licenses (stage_game.py), shown by Licenses: all permissive (Apache-2.0 with the LLVM exception, the NDK's
+  notices, zlib, MIT, BSD, Apache-2.0).

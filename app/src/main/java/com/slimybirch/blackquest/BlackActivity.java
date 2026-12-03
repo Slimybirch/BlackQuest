@@ -54,9 +54,52 @@ public class BlackActivity extends SDLActivity {
         return new String[] {"SDL3", "main"};
     }
 
+    // the on-device build (BuildConfig.ONDEVICE, -Pondevice): libmain.so is the one the headset linked, in the app's
+    // files (ondevice.GameBuilder), not in the apk. Without it (started before the build is done) SDL3 alone loads
+    // and the build screen takes over
+    private boolean noGame;
+
+    private File ondeviceLibrary() {
+        return new File(getFilesDir(), "game/libmain.so");
+    }
+
+    @Override
+    public void loadLibraries() {
+        if (!BuildConfig.ONDEVICE) {
+            super.loadLibraries();
+            return;
+        }
+        System.loadLibrary("SDL3");
+        File lib = ondeviceLibrary();
+        noGame = !lib.isFile() || !builtByThisApk();
+        if (!noGame) System.load(lib.getPath());
+    }
+
+    // the build's stamp names the toolchain (and host) it was linked with: an older one is built again after an update
+    private boolean builtByThisApk() {
+        try (java.io.InputStream ver = getAssets().open("toolchain.ver");
+             java.io.InputStream stamp = new java.io.FileInputStream(new File(getFilesDir(), "game/stamp"))) {
+            String want = new String(ver.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim();
+            String have = new String(stamp.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim().split(" ")[0];
+            return want.equals(have);
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    @Override
+    protected String getMainSharedObject() {
+        return BuildConfig.ONDEVICE ? ondeviceLibrary().getPath() : super.getMainSharedObject();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (noGame) {
+            startActivity(new Intent().setClassName(this, getPackageName() + ".ondevice.BuildActivity"));
+            finish();
+            return;
+        }
         for (View v : new View[] {mSurface, mLayout})
             if (v != null) v.setOnCapturedPointerListener(BlackActivity::onCapturedPointer);
         File own = getExternalFilesDir(null);

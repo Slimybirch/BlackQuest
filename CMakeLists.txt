@@ -35,6 +35,24 @@ set(XBE_GENERATED ${REPO}/generated/game CACHE PATH "the recompiled code of defa
 set(XBE_IMAGE ${REPO}/assets/default.xbe CACHE FILEPATH "the xbe it was recompiled from")
 set(GEN ${XBE_GENERATED})
 set(XBE ${XBE_IMAGE})
+# blackquest: BLACKQUEST_ONDEVICE builds all but the recompiled code, as a static host library the headset links with
+# the game's code it recompiles and compiles itself (ondevice/). Nothing of the game is built here: of generated/
+# only image_symbols.h is read (names and addresses from config/game.toml), and the xbe's sha1 is the us release's
+option(BLACKQUEST_ONDEVICE "build the host library for the on-device game build" OFF)
+set(BLACKQUEST_IMAGE_SHA1 c5bfed25449c8212d7a976f15246e87ead57713f CACHE STRING
+    "on-device: the sha1 (cert patch undone) of the xbe the headset recompiles")
+set(BLACKQUEST_HOSTKIT_DIR ${CMAKE_CURRENT_BINARY_DIR}/hostkit CACHE PATH "on-device: where the host kit goes")
+if(BLACKQUEST_ONDEVICE)
+    if(NOT EXISTS ${GEN}/image_symbols.h)
+        message(FATAL_ERROR "On-device host: ${GEN}/image_symbols.h is needed (xbe_recomp writes it from config/game.toml)")
+    endif()
+    # alone in an include folder of its own, so no other generated file can be reached
+    configure_file(${GEN}/image_symbols.h ${CMAKE_CURRENT_BINARY_DIR}/ondevice_gen/image_symbols.h COPYONLY)
+    set(GEN ${CMAKE_CURRENT_BINARY_DIR}/ondevice_gen)
+    set(GEN_SOURCES)
+    set(xbe_sha1 ${BLACKQUEST_IMAGE_SHA1})
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+else()
 if(NOT EXISTS ${GEN}/x86_func_mapping.cpp OR NOT EXISTS ${XBE})
     message(FATAL_ERROR "No recompiled code: put the game in assets/ or iso/ and run build.bat, it writes generated/game")
 endif()
@@ -51,6 +69,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 execute_process(COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/xbe_sha1.py ${XBE}
                 OUTPUT_VARIABLE xbe_sha1 OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${XBE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/xbe_sha1.py)
+endif()
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp CONTENT "extern const char kImageSha1[] = \"${xbe_sha1}\";\n")
 # the build's version for the log: the commit when the project is in git, else unknown
 set(BUILD_COMMIT "unknown")
@@ -115,14 +134,22 @@ add_custom_command(OUTPUT ${VR_TOTEST}
                    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/TOTEST.md ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed.py
                    COMMENT "Embedding TOTEST.md")
 
-add_library(main SHARED ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES} ${GEN_SOURCES} ${IMGUI_SOURCES}
+# on-device: the same sources and settings as a static library, main_host, in place of libmain.so
+if(BLACKQUEST_ONDEVICE)
+    set(HOST_TARGET main_host)
+    set(HOST_KIND STATIC)
+else()
+    set(HOST_TARGET main)
+    set(HOST_KIND SHARED)
+endif()
+add_library(${HOST_TARGET} ${HOST_KIND} ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES} ${GEN_SOURCES} ${IMGUI_SOURCES}
             ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp ${VR_STOCKS} ${VR_TOTEST})
 # compat/ for the SDK's x86 header, the SDK harness's for the Winsock and DXGI names its portable runtime uses
-target_include_directories(main PRIVATE ${NATIVE}/compat ${SDK}/harness/compat ${NATIVE} ${GAME} ${SDK}/runtime ${GEN}
+target_include_directories(${HOST_TARGET} PRIVATE ${NATIVE}/compat ${SDK}/harness/compat ${NATIVE} ${GAME} ${SDK}/runtime ${GEN}
                            ${CMAKE_CURRENT_BINARY_DIR} ${glslang_SOURCE_DIR})
-target_include_directories(main SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+target_include_directories(${HOST_TARGET} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
 # x86 chars are signed, as the game's code and the runtime were written for
-target_compile_options(main PRIVATE -fno-strict-aliasing -fsigned-char)
+target_compile_options(${HOST_TARGET} PRIVATE -fno-strict-aliasing -fsigned-char)
 set(HOST_SOURCES ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES})
 set_source_files_properties(${HOST_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${NATIVE}/compat/crt.h")
 set_source_files_properties(${GEN_SOURCES} PROPERTIES
@@ -159,7 +186,31 @@ set_source_files_properties(${NATIVE}/game_files.cpp PROPERTIES
     OBJECT_DEPENDS ${EUROPE_PATCH})
 # blackquest: the openxr loader from the khronos aar (gradle prefab)
 find_package(OpenXR REQUIRED CONFIG)
-target_link_libraries(main PRIVATE SDL3::SDL3 tomlplusplus::tomlplusplus glslang glslang-default-resource-limits
+target_link_libraries(${HOST_TARGET} PRIVATE SDL3::SDL3 tomlplusplus::tomlplusplus glslang glslang-default-resource-limits
                       vulkan android log z OpenXR::openxr_loader)
 # 16 KB pages, as Android 15 devices may have
-target_link_options(main PRIVATE -Wl,-z,max-page-size=16384)
+target_link_options(${HOST_TARGET} PRIVATE -Wl,-z,max-page-size=16384)
+
+# on-device: the apk's own shared libraries (SDL3, the openxr loader and, with them, libc++_shared) come in by a stub
+# linking them; the kit the headset links libmain.so from (ondevice/stage_game.py takes it): the host archive and
+# glslang's with their debug info stripped (the apk's libmain.so is stripped anyway), image_symbols.h to check the
+# headset's recompile against, and europe.patch for a Europe xbe
+if(BLACKQUEST_ONDEVICE)
+    set_target_properties(main_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    add_library(blackquest_deps SHARED ${REPO}/ondevice/host/deps_stub.c)
+    target_link_libraries(blackquest_deps PRIVATE SDL3::SDL3 OpenXR::openxr_loader)
+    target_link_options(blackquest_deps PRIVATE -Wl,-z,max-page-size=16384)
+    add_dependencies(blackquest_deps main_host glslang glslang-default-resource-limits)
+    # the launcher of the build's tools (ondevice/game/cpp/spawn.cpp: exit status and peak memory from wait4)
+    add_library(blackquest_spawn SHARED ${REPO}/ondevice/game/cpp/spawn.cpp)
+    target_link_options(blackquest_spawn PRIVATE -Wl,-z,max-page-size=16384)
+    add_custom_command(TARGET blackquest_deps POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${BLACKQUEST_HOSTKIT_DIR}
+        COMMAND ${CMAKE_OBJCOPY} --strip-debug $<TARGET_FILE:main_host> ${BLACKQUEST_HOSTKIT_DIR}/libblackhost.a
+        COMMAND ${CMAKE_OBJCOPY} --strip-debug $<TARGET_FILE:glslang> ${BLACKQUEST_HOSTKIT_DIR}/libglslang.a
+        COMMAND ${CMAKE_OBJCOPY} --strip-debug $<TARGET_FILE:glslang-default-resource-limits>
+                ${BLACKQUEST_HOSTKIT_DIR}/libglslang-default-resource-limits.a
+        COMMAND ${CMAKE_COMMAND} -E copy ${GEN}/image_symbols.h ${BLACKQUEST_HOSTKIT_DIR}/image_symbols.h
+        COMMAND ${CMAKE_COMMAND} -E copy ${EUROPE_PATCH} ${BLACKQUEST_HOSTKIT_DIR}/europe.patch
+        VERBATIM)
+endif()
