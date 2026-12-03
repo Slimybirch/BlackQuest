@@ -1263,6 +1263,16 @@ void DrawPanel() {
         ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, em * 2.5f);
         ImGui::BeginChild("##rows", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
         DragScroll(em);
+        {
+            // the right stick scrolls the rows (user 2026-12-02): past a small dead zone, faster the further it's
+            // pushed, up to about 30 lines a second
+            xr::MenuInput mi{};
+            if (xr::Active() && xr::MenuControls(mi) && std::fabs(mi.right_y) > 0.15f) {
+                const float s = (std::fabs(mi.right_y) - 0.15f) / 0.85f;
+                const float by = std::copysign(s * s, mi.right_y) * em * 40 * ImGui::GetIO().DeltaTime;
+                ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() - by, 0.0f, ImGui::GetScrollMaxY()));
+            }
+        }
         g_hovered_box = -1;
         if (tab == 1) {
             game::VrCoopTab(em);
@@ -1408,6 +1418,9 @@ void DrawUi(double fps) {
     io.KeyRepeatRate = 0.1f;  // held arrows step ten times a second, ImGui's twenty is too fast for settings
     // scale the font with the output height
     io.FontGlobalScale = std::max(1.0f, io.DisplaySize.y / 720.0f);
+    // the headset's settings panel (a 1920x1080 image): the text kept at the size it's been seen at (laid out at the
+    // eye images' 1760 high till 2026-12-02, which put its cursor off the laser's end)
+    if (xr::Active() && g_panel_pass.load(std::memory_order_relaxed)) io.FontGlobalScale = 1760.0f / 720.0f;
     if (MenuOpen() && (!xr::Active() || g_panel_pass.load(std::memory_order_relaxed))) {
         PollCapture();
         DrawPanel();

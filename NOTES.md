@@ -2811,7 +2811,7 @@ only the dot (the frame is a quad layer, nothing 3d over it). Not seen yet with 
   build b567720e): the upload ring submitted mid-draw. The headroom check ran for gun list draws only; the world's
   M67 swap uploads after its binds too. Now every stereo draw makes room before binding.
 - dev_fakehands_right (by name): the gun hand pointing right, its right side seen, the hand 0.40 left and 0.60 out so the
-  gun's in frame (two-hand aim off, as dev_fakehands_left). Shots: S:\BlackQuest_videos‚6-12-0110.
+  gun's in frame (two-hand aim off, as dev_fakehands_left). Shots: S:\BlackQuest_videos\2026-12-01\r10.
 
 ## 2026-12-02: the Walther's own hold, the game's sniper skin on the scope
 - The Walther gripped takes the game's own left hand again (user: "why not use this gun's original grip"): out of the
@@ -2844,3 +2844,125 @@ only the dot (the frame is a quad layer, nothing 3d over it). Not seen yet with 
   showed the ring's colour from its clear middle (teal at alpha 0) as a cyan fringe: blended with straight alpha now.
 - dev_scopeview (by name, with dev_scope_any): the glass large in the middle of each eye for shots through the scope.
   The headset's screenshots are fisheye: the reticle looks low in them, not in the headset.
+
+## 2026-12-02: a switch over the shoulder never takes the gun on the ground
+- User: by a weapon lying on the ground, the switch over the shoulder (d-pad right, buttons bit 3) took that weapon
+  instead of the next carried one. The pickup 0x1C9DD0 (takes the world's +0x5848, the pickup the player stands by;
+  sets the gun's +0xD8 0x0B) has two callers: 0x1ECAA7 in the player's controls 0x1EC450 (an action's button over
+  its threshold, once a press: +0x10B/+0x10C on the controller, cleared on release once the gun is idle) and
+  0x1F068F in the weapon's switch 0x1F0650 (with [inv+0x1C]+0xC4 == 2, push 0).
+- hooks.cpp wraps both: for 1.5 s after a switch over the shoulder (vr_body.cpp VrShoulderSwitching, set as the
+  grip's switch begins) the world's +0x5848 reads 0 inside them and is put back after (unless the game set another).
+  Logged "the pickup by the player kept out of a switch over the shoulder" (first 10). Not tested on the headset.
+
+## 2026-12-02: burst and single held the gun in its fire state
+
+User: the MP5's auto animation, recoil and shots kept running after switching to burst or single, until the modes came
+round to auto again. Cause (hooks.cpp, the sub_001EEFD0 wrapper): after a pull's limit (3 burst, 1 single) the shot's
+wait was pinned at 0.05 s, and the count only reset at the next press, so with the trigger up the wait never ran out
+and the weapon stayed in state 1 with its fire loop playing; auto has no limit, so it freed it. Now the block holds
+only while the trigger is down, and the count resets whenever it's up.
+
+## 2026-12-02: the magnum's spin heard and felt
+
+The magnum's wave dictionary (bg1_mgn.db, level 3/4/8) has no spin sound: MgnUnLd0, MgnLd0-3, MgnCock0 (and the
+two shared fire loops). MgnLd1 opens on a sharp click at its adpcm blocks 21-34 (~20 ms, peak 31040 at block 24,
+read with a decode of the .wdd in the scratchpad). vr_reload.cpp: each chamber (a sixth) the cylinder turns past
+plays that slice (PlayNamedSound now takes a byte slice and a gain), its gain with the spin's rate, at most 25 a
+second, with a 0.05 buzz in the gun hand; the swiping hand's first contact (in reach, |w| > 3) buzzes it 0.25 and
+the gun hand 0.06.
+
+## 2026-12-02: mission 2 starts without the silencer; mission 1's pistol loaded
+
+- weapons.cpp: `LevelSeconds()` (since the level's weapon manager was first seen: a new load makes a new one, a
+  pause keeps it; logged "a level's play began (level N)"), `LevelId()` (world +0x5AEC), `MissionLevel(m)` (the
+  mission-to-level table at 0x288648, read as difficulty.cpp's dev_mission does). Mission 2 is MissionLevel(1).
+- Mission 2 (user: start without it, a tip, the grip puts it on): vr_silencer.cpp calls off the held gun's attach
+  (+0xD8 0x17/0x19, not ours) in the level's first 20 s (CancelSuppressorAttach), marks the gun's type owned (so the
+  muzzle grip's attach is allowed), and for 12 s takes the game's own flag off again (it sets it ~7 s after its start
+  by itself: NOTES 2026-11-25). The tip "Grip the end of the barrel to apply the silencer" (user: the middle of the
+  view, the game's tip font and size, no border) goes through the game's own in-game hint: FUN_0012B3C0 (eax = N,
+  the hud *0x2D12E4 +0x0C and a colour pushed; ret 8; callers 0x12C110, a script's, and 0x12F723, once per hint by
+  the flag 0x2DB670+N) looks up HINT_INGAME_%d (0x2911D0) and writes the hud's +0x22A4 = N, +0x2114 the text
+  (UTF-16, 0xC8, through 0xBFD30; 0x113BF0 then expands U+F0xx button glyphs), +0x22B0 the colour (0x295EAC/A8/A4
+  and 1: 0.408 0.616 0.459 1); FE_HINTPROMPT (0x2911C0) is added only for the five pausing hints (0x28AA80: 12 13
+  23 87 24). The hud's state machine (0x1315AC: +0x2114 non-empty -> state 5; 0x131BDD copies it to +0x1F80,
+  N to +0x2110, clears +0x2114 and +0x22A4) asks 0x12A900 of N only whether it pauses. vr_silencer.cpp ShowGameHint
+  writes the three directly (N 0x7F00, none of the five) while +0x2114 is empty and 0x2F3B0E is set (the same byte
+  0x12B3C0 tests before it copies any text): once, 1 s after the attach is called off, taken down after 10 s or
+  when it's on (ClearGameHint: ours waiting, +0x2114 and +0x22A4 cleared; up, +0x2110 ours, its drawn text +0x1F80
+  emptied), never again this run once our grip has put it on (user: not pushed to play it one way). A restart of
+  the mission (LevelSeconds going back) calls the attach off again.
+  Our attach clears the window and the tip. Not run yet.
+- Mission 1's pistol started empty (user; no log of it): not seen why. Two candidates handled in vr_reload.cpp: the
+  game loading it at the start by a reload (held off here, the reserve hidden), and the per-gun slide state
+  (g_kept: locked, spent, rounds waiting for a rack) carried from the last level by the gun's code. At a level's
+  start the kept slides are dropped; each gun first held in the first 30 s with an empty magazine (nothing waiting)
+  and a reserve is loaded from it, logged "empty at the level's start ... loaded".
+
+## 2026-12-02: the settings panel's pointer, and the right stick scrolls it
+
+- User: the panel's pointer sat 6-7 inches down and left of the game's. Both come from the same ray (xr.cpp
+  RayOnQuad on the right aim pose); the panel's imgui frame was the wrong size: `ImageExtent` gave the panel's images
+  (ImageEye kPanel) the eyes' extent (1680x1760), while the panel swapchain is the screen's 1920x1080. imgui laid
+  the panel out at 1680x1760 and put the mouse at u x 1680, v x 1760, which in the image is u x 0.875 across and
+  v x 1.63 down: left and below the laser's end (also why its bottom was cut off, 2026-11-26). Now the panel gets
+  1920x1080; its font scale is held at 1760 / 720 in the panel pass (menu.cpp DrawUi) so the text stays the size
+  it's been seen at (at 1080 / 720 it would be 61%).
+- The right stick scrolls the rows (menu.cpp DrawPanel, xr::MenuInput right_y): a 0.15 dead zone, squared, up to
+  40 em a second. While the panel's open the right stick isn't the d-pad's up and down (vr_body.cpp VrControls), so
+  the game's menu beside it doesn't move. Not run yet.
+
+## 2026-12-02: the magnum's tip log, the M16's dust cover, dropped magazines that stay
+
+- Magnum "barrel's end from the muzzle" 0.54 m off: LogMuzzleTip took root 75 (108 for its list) while LogBarrel
+  beside it has the magnum's 111, the M249's 90, the GRL's 105. Both use BarrelRoot now. The shots were right
+  (the muzzle frame); only the log read the wrong bone.
+- The M16's bone 90 (lock_bone, "the bolt") from bg1_m16.db's names (24-byte records from World: 25
+  AssualtRifle_Root = 75, 26 _Magazine 78, 27 Bullets 81, 28 _Slide 84 (the T handle), 29 BottomLead 87, 30
+  Flap_Bone 90, 31 G_Slide 93, 32 GrenadeShell 96, 33 MidLead 99, 34 TopLead 102): it's the dust cover, and the model
+  has no bolt part. Locked, it slid back 7 cm; now it swings open about the barrel's line on its lower edge (the
+  hinge from its vertices: their lowest y, their middle x and z; FlapHinge, logged "flap bone 90 of mesh N"),
+  105 degrees, its top edge outward (the side its x is on). The hold-open guns: pistol, Glock, G36, M16/M203, MP5
+  (the user's), WA2000; the AK, P90, Uzi, MAC-10 and M249 close on an empty chamber.
+- Dropped magazines (user: stay till every player's 15 m off): vr_gun.cpp keeps a list (12 at most, the oldest
+  goes) of drops, each its gun's code, the bone rows its triangles are on (the magazine, its rounds, a speed
+  loader's 12..27), when it left and where it lies (the fall as before). vulkan.cpp copies each once from its gun's
+  next draw (before the pass: its triangles whose vertices' top weight >= 128 is one of those rows, re-indexed; a
+  strip's every other triangle turned back; stage 0's texture decoded to BGRA, PixelImage) and then draws every
+  live one in any gun draw (once a frame a target: the gun is a pair), in that draw's pipeline with every bone row
+  set to where the drop lies (VrDropBones), as a list, or for a strip pipeline i0 i0 i2 i1 i1 i1 a triangle. Gone:
+  every player 15 m from where it lies (the eye; the partner's feet, sampled on the game thread in VrReticleTick,
+  when one's in this level), the level's play starting again (LevelSeconds going back), or not copied within 3 s.
+  Not drawn while no gun is drawn (a grenade in the hand). Not run yet.
+
+## 2026-12-02 (late): the M249's grey right side, the Walther's wandering glass and its M16 hold
+- The M249's right side a plain grey (user's video 22:20): the stock bakes were keyed by the gun texture's address,
+  and every gun's texture loads at one address in turn, so after the M16 baked, the M249 found that key taken (log:
+  no "stock texture baked" after "HVY stock with the draw") and drew its panels with the M16's atlas. Bakes and the
+  renderer's images are now keyed by the address and the held gun (vr_gun.cpp VrStockKey).
+- The Walther's scope glass wandered round the tube (user's video 22:12): the eyepiece was a fixed spot off the
+  controller's grip (Fit), but the drawn gun moves against the controller (K follows the game's hand frame; its
+  root is held at rest). vr_gun.cpp ScopeFromDraw (after each gun pose, VrPoseGun wrapping PoseGunInner): once the
+  gun's settled, the fitted eyepiece is put on the worked root's mesh (log "scope glass put on the drawn gun"),
+  then each draw carries it and the drawn gun's turn into the hand's frame; ScopeFrame uses those (fresh within
+  250 ms) for the lens, the scope's camera and its aim point. Every 3 s the log gives how far that is off the fit
+  ("scope glass off the fitted spot ... mm, turned ... deg").
+- The Walther gripped (user: "use the M16 off hand grip"): the M16's left hand at its angle to the root (kM16Left,
+  measured 2026-11-23) on the Walther's root, the palm at its fore-grip; the worked-gun snapshot leaves it alone
+  (our_hold) and the fingers curl from the mesh (borrowed).
+- User: the Walther's off hand (the M16's on its root) and the scope glass on the drawn gun both right.
+- SPAS: after loading shells no grip on the pump took (log 22:43: the hand 1-4 cm from the rack zone, the pump, and
+  23-30 cm from the fore-grip's point, along +; before the shells 6 cm and taken). The point is the game's left palm
+  (g_rest, eased each draw), which goes off with the shell's pose. vr_reload.cpp g_near_pump (a shotgun, state 0,
+  the hand within 6 cm of its rack zone) and LeftHold takes the gun there too (VrNearPump; the grip line logs "at
+  the pump").
+- Shells (user: the trigger on one weapon was confusing): taken and held on the off hand's grip like every round
+  (vr_reload.cpp take); the left trigger is the M203's alone; dev_reload's shotgun steps grip too. Still drawn pinched.
+- M249: the off hand's zone a stretch from its point to 5 cm (2 in) toward the trigger (LeftHold's longer).
+- User: M249's longer grip and the SPAS's pump grip right. The switch over the shoulder by a pickup broke (log 23:07:
+  the first at 226.9 switched and kept the pickup out; a second grip at ~228.8 wasn't taken as the shoulder, so it was
+  X, the game's pickup, and the Uzi came up). The zone was a 12 cm ball; now also anywhere right of the head's middle
+  (> 2 cm), no further forward than the face (back > -3 cm), above -25 cm, within 50 cm (vr_body.cpp VrControls).
+  Each right grip press logs "vr body: right grip at right/back/up ... from the head" and which it was.
+

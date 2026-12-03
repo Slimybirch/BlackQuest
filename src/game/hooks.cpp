@@ -34,6 +34,7 @@ void SceneDraws(int kind);
 namespace weapons { std::string HeldCode(); }  // weapons.cpp
 namespace game {
 bool VrFireHeld();     // vr_body.cpp: the fire trigger is held
+bool VrShoulderSwitching();  // vr_body.cpp: a weapon switch over the shoulder just began
 bool VrMeleeHidden();  // vr_body.cpp
 void VrGunFrame(X86Context& ctx);  // vr_gun.cpp
 bool VrGunInHand();
@@ -489,7 +490,7 @@ X86_FUNC(sub_001EEFD0) {
     bool mode_block = false;
     if (xr::Active() && R32(weapon + kWeaponOwner) == Player()) {
         const bool held = game::VrFireHeld();
-        if (held && !mode_held) mode_shots = 0;
+        if (!held) mode_shots = 0;
         mode_held = held;
         const uint32_t am = R32(weapon + kWeaponAmmo);
         const uint8_t m = am >= 0x80000000u && am < 0x84000000u ? G<uint8_t>(am + 0x20) : 0;
@@ -497,7 +498,9 @@ X86_FUNC(sub_001EEFD0) {
         const bool own_rules = code == "SHG" || code == "SH5" || code == "RM1" || code == "RM5" || code == "RPG" ||
                                code == "GRL" || code == "BNS";
         const uint32_t limit = m == 1 ? 3 : m == 2 ? 1 : 0;
-        mode_block = !own_rules && limit && mode_shots >= limit;
+        // only while the trigger stays down: held after it's let go, the wait never ran out and the gun stayed in
+        // its fire state, the fire loop playing on (user 2026-12-02: the mp5's auto look stuck in burst and single)
+        mode_block = held && !own_rules && limit && mode_shots >= limit;
         if (mode_block && wait < 0.05f) wait = 0.05f;
     }
     float rest = wait;
@@ -915,4 +918,44 @@ void SkipVideo(X86Context&, uint8_t*) {
     std::string name = ReadCString(player + kFilmName, 8);
     bool intro = name.rfind("LO_", 0) == 0 || name.rfind("02_", 0) == 0;
     if (pressed || (game::Opt().skip_intros && intro)) G<uint8_t>(player + kFilmStop) = 1;
+}
+
+// A weapon switch over the shoulder takes the next carried gun, never the one on the ground (user 2026-12-02). The
+// game takes the pickup the player stands by (the world's +0x5848) in the player's controls (0x1EC450: the action's
+// button pressed, 0x1EC9xx-0x1ECAA7) and in the weapon's switch (0x1F0650: its state 2, 0x1F068F); both call the
+// pickup 0x1C9DD0. For 1.5 s after a switch over the shoulder that pickup is hidden from them, and put back after
+namespace {
+struct HidePickup {
+    uint32_t world = 0, saved = 0;
+    HidePickup() {
+        if (!xr::Active() || !game::VrShoulderSwitching()) return;
+        world = R32(0x2D0D64);
+        if (world < 0x80000000u || world >= 0x84000000u) {
+            world = 0;
+            return;
+        }
+        saved = R32(world + 0x5848);
+        if (!saved) {
+            world = 0;
+            return;
+        }
+        W32(world + 0x5848, 0);
+        static int told = 0;
+        if (told++ < 10) LOGR("weapons: the pickup by the player kept out of a switch over the shoulder");
+    }
+    ~HidePickup() {
+        // (put back unless the game set another meanwhile)
+        if (world && !R32(world + 0x5848)) W32(world + 0x5848, saved);
+    }
+};
+}  // namespace
+X86_EXTERN_FUNC(__imp__sub_001EC450);
+X86_FUNC(sub_001EC450) {
+    HidePickup hide;
+    __imp__sub_001EC450(ctx, base);
+}
+X86_EXTERN_FUNC(__imp__sub_001F0650);
+X86_FUNC(sub_001F0650) {
+    HidePickup hide;
+    __imp__sub_001F0650(ctx, base);
 }

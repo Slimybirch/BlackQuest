@@ -808,6 +808,7 @@ bool MenuControls(MenuInput& in) {
     if (!c.live) return false;
     in.stick[0] = c.stick[0][0];
     in.stick[1] = c.stick[0][1];
+    in.right_y = c.stick[1][1];
     in.a = c.a;
     in.trigger = c.trigger[1] > 0.5f;
     in.pointing = RayOnQuad(c, g_ui_pose, g_ui_size, in.u, in.v);
@@ -830,7 +831,10 @@ int ImageEye(uint32_t index) {
     return index < g_eye_images ? 0 : index < 2 * g_eye_images ? 1 : kTheater;
 }
 VkExtent2D ImageExtent(uint32_t index) {
-    return ImageEye(index) == kTheater ? VkExtent2D{kScreenW, kScreenH} : g_eye_extent;
+    // (the panel's images are the screen's size: given the eyes', imgui laid it out at 1680x1760 in a 1920x1080
+    // image, so its cursor sat at u x 0.875, v x 1.63, below and left of the laser's end: user 2026-12-02)
+    const int eye = ImageEye(index);
+    return eye == kTheater || eye == kPanel ? VkExtent2D{kScreenW, kScreenH} : g_eye_extent;
 }
 VkExtent2D ScreenExtent() { return Stereo() ? g_eye_extent : VkExtent2D{kScreenW, kScreenH}; }
 

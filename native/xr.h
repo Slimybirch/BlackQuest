@@ -109,6 +109,7 @@ bool CardPointer(float& u, float& v);
 // and its trigger. false when not live
 struct MenuInput {
     float stick[2];
+    float right_y;  // the right stick's up (+) and down: the settings panel scrolls by it
     bool a;
     bool pointing;
     float u, v;

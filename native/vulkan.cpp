@@ -77,8 +77,9 @@ bool VrDotColour(float* rgb);            // hud.cpp: the game's crosshair colour
 bool VrSilencerPose(float* rear, float* front, float* radius);  // vr_silencer.cpp: our silencer, local space
 int VrSilencerIcon();  // vr_silencer.cpp: -1 hidden, 0 dark (none in the inventory), 1 bright (one carried)
 // the held gun's stock texture painted from its own on a thread (start once a key; take: 0 baking, 1 done, -1 none)
-void VrStockBakeStart(uint32_t key, std::vector<uint8_t> tex, uint32_t pitch, uint32_t tw, uint32_t th);
-int VrStockBakeTake(uint32_t key, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h);
+uint64_t VrStockKey(uint32_t address);  // vr_gun.cpp: a stock bake's key, the texture's address and the held gun
+void VrStockBakeStart(uint64_t key, std::vector<uint8_t> tex, uint32_t pitch, uint32_t tw, uint32_t th);
+int VrStockBakeTake(uint64_t key, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h);
 void VrHudWanted(bool& card, bool& tip);  // vr_totest.cpp: the checklist's card, the off hand's hint, this frame
 void VrTotestCardPass(bool on);   // the imgui frame being drawn is the card's
 bool VrStockShell();  // the extra mesh is the held shotgun's shell (drawn in the hand too)
@@ -91,7 +92,13 @@ bool VrPoseGun(float yaw, float pitch, const float* frame, float (*c)[4], const 
                uint32_t vbytes, const void* indices, bool index16, uint32_t count, int32_t base);  // vr_gun.cpp
 bool VrRecording();    // src/game/vr_body.cpp: dev_dumpreload's window
 bool VrHandMag(float yaw, float pitch, const float* frame, float (*c)[4]);  // vr_gun.cpp: the magazine in hand
-bool VrDropMag(float yaw, float pitch, const float* frame, float (*c)[4]);  // vr_gun.cpp: a dropped one
+// vr_gun.cpp, the dropped magazines: the held gun noted; one to copy from this draw (its id, its bones); copied or
+// not; the ones to draw; one's bones in a gun draw's constants
+void VrNoteHeldGun();
+bool VrDropToCapture(uint32_t& id, int* rows, int& nrows);
+void VrDropCaptured(uint32_t id, bool ok);
+int VrDropsLive(uint32_t* ids, int max);
+bool VrDropBones(uint32_t id, float yaw, float pitch, const float* frame, float (*c)[4]);
 }
 
 namespace gpu {
@@ -3957,8 +3964,8 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     }
     // own hands: the arms' bones posed by vr_gun.cpp, the game's own left as they are elsewhere
     Alloc vc;
-    std::array<std::array<float, 4>, 192> hand_mag{}, drop_mag{};  // the extra draws' constants (VrHandMag, VrDropMag)
-    bool hand_mag_on = false, drop_mag_on = false, stock_on = false;
+    std::array<std::array<float, 4>, 192> hand_mag{};  // the extra draw's constants (VrHandMag)
+    bool hand_mag_on = false, drop_gun = false, stock_on = false;
     bool gun_away = false;  // the gun list's own draw not drawn (its rigid parts, the game's silencer, aren't collapsed)
     const uint8_t* stock_v = nullptr;
     const uint16_t* stock_i = nullptr;
@@ -4020,10 +4027,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                                        a.buffer_count ? a.buffers[0].bytes : 0, a.index_src, a.index16, a.index_count,
                                        a.base_vertex);
         vc = Constants(moved ? posed.data() : sv.vsc.data(), sizeof(s.vsc));
-        // and the magazine in the off hand, and a dropped one: the same mesh again, everything but it collapsed
-        // (from the game's own bones: the posed ones may have the magazine hidden)
+        // and the magazine in the off hand: the same mesh again, everything but it collapsed (from the game's own
+        // bones: the posed ones may have the magazine hidden)
         hand_mag = sv.vsc;
-        drop_mag = sv.vsc;
+        ::game::VrNoteHeldGun();
+        drop_gun = !IsArms(a.index_count) && a.buffer_count == 1 && a.index_count;
         // and a stock the viewmodel lacks (vr_gun.cpp), with its posed bones
         if (!IsArms(a.index_count) && a.buffer_count == 1 &&
             ::game::VrStock(a.buffers[0].src, a.buffers[0].stride, a.buffers[0].bytes, a.index_src, a.index16,
@@ -4033,10 +4041,6 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             ::game::VrHandMag(s.transforms[4][2], s.transforms[4][3], &s.transforms[4][5],
                               reinterpret_cast<float (*)[4]>(hand_mag.data())))
             hand_mag_on = true;
-        if (!IsArms(a.index_count) &&
-            ::game::VrDropMag(s.transforms[4][2], s.transforms[4][3], &s.transforms[4][5],
-                              reinterpret_cast<float (*)[4]>(drop_mag.data())))
-            drop_mag_on = true;
     } else {
         vc = Constants(s.vsc.data(), sizeof(s.vsc));
     }
@@ -4111,13 +4115,14 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             stock_on = false;
         }
     } else if (stock_on) {
-        static std::map<uint32_t, Image> stock_tex;
-        static std::set<uint32_t> started;
+        static std::map<uint64_t, Image> stock_tex;
+        static std::set<uint64_t> started;
         TextureDesc d;
         if (s.textures[0] && Describe(s.textures[0], d) && !d.cube && d.depth == 1) {
-            auto it = stock_tex.find(d.data);
+            const uint64_t key = ::game::VrStockKey(d.data);
+            auto it = stock_tex.find(key);
             if (it == stock_tex.end()) {
-                if (started.insert(d.data).second) {
+                if (started.insert(key).second) {
                     std::vector<uint8_t> px;
                     uint32_t pitch = 0;
                     DecodeLevel(d, 0, 0, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), nullptr, px, pitch);
@@ -4129,18 +4134,18 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                         pitch = d.width * 4;
                     }
                     if (px.size() >= size_t(pitch) * d.height)
-                        ::game::VrStockBakeStart(d.data, std::move(px), pitch, d.width, d.height);
+                        ::game::VrStockBakeStart(key, std::move(px), pitch, d.width, d.height);
                 }
                 std::vector<uint8_t> baked;
                 uint32_t bw = 0, bh = 0;
-                int st = ::game::VrStockBakeTake(d.data, baked, bw, bh);
+                int st = ::game::VrStockBakeTake(key, baked, bw, bh);
                 if (st != 0) {
                     Image im;
                     if (st == 1) {
                         EndRender("stock bake");  // the copy goes outside a pass
                         if (!PixelImage(im, baked, bw * 4, bw, bh)) im = {};
                     }
-                    it = stock_tex.emplace(d.data, im).first;  // made or not, once
+                    it = stock_tex.emplace(key, im).first;  // made or not, once
                 }
             }
             if (it != stock_tex.end() && it->second.view) {
@@ -4152,10 +4157,83 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         }
         bool own_none = false;
         if (TextureDesc dd; s.textures[0] && Describe(s.textures[0], dd)) {
-            auto it = stock_tex.find(dd.data);
+            auto it = stock_tex.find(::game::VrStockKey(dd.data));
             own_none = it != stock_tex.end() && !it->second.view;
         }
         if (!stock_set && !own_none) stock_on = false;
+    }
+    // dropped magazines (vr_gun.cpp keeps them in the world till every player's 15 m off): each copied once from its
+    // gun's draw, only its own triangles (their top weighted bone one of its bones) and vertices, re-indexed, and its
+    // texture decoded into an image of ours, so it's drawn whatever gun is in hand later (user 2026-12-02: it went
+    // with a weapon switch). Its vertices keep their bone rows: VrDropBones sets every row to where it lies
+    struct DropCopy {
+        std::vector<uint8_t> v;
+        std::vector<uint32_t> list;
+        uint32_t stride = 0;
+        Image tex;
+    };
+    static std::map<uint32_t, DropCopy> drop_copies;
+    if (drop_gun && stereo_) {
+        uint32_t id;
+        int rows[8], nrows = 0;
+        if (::game::VrDropToCapture(id, rows, nrows) && !drop_copies.count(id)) {
+            const VertexBuffer& vbuf = a.buffers[0];
+            DropCopy cp;
+            cp.stride = vbuf.stride;
+            std::map<uint32_t, uint32_t> remap;
+            auto mine = [&](int64_t v) {
+                if (v < 0 || !vbuf.src || (uint64_t(v) + 1) * vbuf.stride > vbuf.bytes || vbuf.stride < 24) return false;
+                const uint8_t* p = vbuf.src + size_t(v) * vbuf.stride;
+                int16_t ix[4];
+                std::memcpy(ix, p + 16, 8);
+                int top = 0;
+                for (int k = 1; k < 4; k++)
+                    if (p[12 + k] > p[12 + top]) top = k;
+                for (int r = 0; r < nrows; r++)
+                    if (ix[top] == rows[r] && p[12 + top] >= 128) return true;
+                return false;
+            };
+            auto index = [&](uint32_t i) {
+                return int64_t(a.index16 ? static_cast<const uint16_t*>(a.index_src)[i]
+                                         : static_cast<const uint32_t*>(a.index_src)[i]) + a.base_vertex;
+            };
+            auto add = [&](int64_t v) {
+                auto [it, fresh] = remap.try_emplace(uint32_t(v), uint32_t(cp.v.size() / cp.stride));
+                if (fresh) cp.v.insert(cp.v.end(), vbuf.src + size_t(v) * cp.stride, vbuf.src + size_t(v + 1) * cp.stride);
+                cp.list.push_back(it->second);
+            };
+            const uint32_t step = a.strip ? 1 : 3;
+            for (uint32_t i = 0; i + 2 < a.index_count; i += step) {
+                int64_t t[3] = {index(i), index(i + 1), index(i + 2)};
+                if (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) continue;  // a strip's joins
+                if (!mine(t[0]) || !mine(t[1]) || !mine(t[2])) continue;
+                if (a.strip && (i & 1)) std::swap(t[1], t[2]);  // a strip's every other triangle turns the other way
+                for (int64_t v : t) add(v);
+            }
+            TextureDesc d;
+            if (!cp.list.empty() && s.textures[0] && Describe(s.textures[0], d) && !d.cube && d.depth == 1) {
+                std::vector<uint8_t> px, texels;
+                uint32_t pitch = 0;
+                DecodeLevel(d, 0, 0, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), nullptr, px, pitch);
+                const FormatInfo& fi = Format(d.format);
+                if (fi.compressed) {
+                    DecodeDxt(fi.host, px, pitch, d.width, d.height, 1, texels);
+                } else if (pitch >= d.width * 4) {
+                    texels.resize(size_t(d.width) * d.height * 4);
+                    for (uint32_t y = 0; y < d.height && size_t(y + 1) * pitch <= px.size(); y++)
+                        std::memcpy(&texels[size_t(y) * d.width * 4], &px[size_t(y) * pitch], d.width * 4);
+                }
+                EndRender("dropped magazine");  // the copy goes outside a pass
+                const bool ok = texels.size() >= size_t(d.width) * d.height * 4 &&
+                                PixelImage(cp.tex, texels, d.width * 4, d.width, d.height);
+                LOGR("vulkan: dropped magazine %u copied: %zu triangles, %zu vertices, its texture %ux%u%s", id,
+                     cp.list.size() / 3, cp.v.size() / std::max<uint32_t>(cp.stride, 1), d.width, d.height,
+                     ok ? "" : " (not made: it goes)");
+                if (ok) drop_copies.emplace(id, std::move(cp));
+                ::game::VrDropCaptured(id, ok);
+            }
+            // (none of its triangles in this draw: the pair's other draw has them)
+        }
     }
 
     // the rendering
@@ -4366,17 +4444,56 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                 vkCmdBindIndexBuffer(Cb(), ib.buf, ib.off, a.index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
         }
     }
-    if (drop_mag_on) {
-        Alloc vc3 = Constants(drop_mag.data(), sizeof(drop_mag));
-        BindSet(set, vc3.off, dc.off);
-        emit(eye_m, nullptr);
-        // our own magazine (the M249 Para's box) dropped with the rest
-        if (stock_draw_count && ::game::VrStockShell()) {
-            VkDeviceSize voff = stock_vb.off;
-            if (stock_set) BindSet(stock_set, vc3.off, dc.off);
-            vkCmdBindVertexBuffers(Cb(), 0, 1, &stock_vb.buf, &voff);
-            vkCmdBindIndexBuffer(Cb(), stock_ib.buf, stock_ib.off, VK_INDEX_TYPE_UINT16);
-            vkCmdDrawIndexed(Cb(), stock_draw_count, 1, 0, 0, 0);
+    // (once a frame in each target: the gun is a pair of draws)
+    static std::pair<uint64_t, const void*> drops_drawn{~0ull, nullptr};
+    if (drop_gun && stereo_ && drops_drawn != std::pair<uint64_t, const void*>{presents_, draw_rt_}) {
+        drops_drawn = {presents_, draw_rt_};
+        // the dropped magazines, each with its own vertices and texture, in this gun draw's pipeline (every gun's
+        // vertices are alike: stride 36); the copies of ones no longer listed freed
+        uint32_t ids[16];
+        const int n = ::game::VrDropsLive(ids, 16);
+        for (auto it = drop_copies.begin(); it != drop_copies.end();) {
+            if (std::find(ids, ids + n, it->first) == ids + n) {
+                Retire(it->second.tex);
+                it = drop_copies.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (int k = 0; k < n; k++) {
+            auto it = drop_copies.find(ids[k]);
+            if (it == drop_copies.end() || it->second.stride != a.buffers[0].stride) continue;
+            const DropCopy& cp = it->second;
+            auto posed = sv.vsc;
+            if (!::game::VrDropBones(ids[k], s.transforms[4][2], s.transforms[4][3], &s.transforms[4][5],
+                                     reinterpret_cast<float (*)[4]>(posed.data())))
+                continue;
+            Alloc vcd = Constants(posed.data(), sizeof(posed));
+            VkImageView views[4];
+            for (int i = 0; i < 4; i++) views[i] = stages.view[i];
+            views[0] = cp.tex.view;
+            BindSet(Set(views, samplers), vcd.off, dc.off);
+            Alloc vb = Upload(uint32_t(cp.v.size()), 16);
+            std::memcpy(vb.cpu, cp.v.data(), cp.v.size());
+            VkDeviceSize voff = vb.off;
+            vkCmdBindVertexBuffers(Cb(), 0, 1, &vb.buf, &voff);
+            // a strip pipeline: each triangle as i0 i0 i2 i1 i1 i1 (it lands on an odd place, which a strip turns
+            // round: i2 i1 back to i1 i2, the list's winding)
+            std::vector<uint32_t> strip;
+            const std::vector<uint32_t>* ind = &cp.list;
+            if (a.strip) {
+                for (size_t i = 0; i + 2 < cp.list.size(); i += 3)
+                    strip.insert(strip.end(), {cp.list[i], cp.list[i], cp.list[i + 2], cp.list[i + 1], cp.list[i + 1],
+                                               cp.list[i + 1]});
+                ind = &strip;
+            }
+            Alloc ix = Upload(uint32_t(ind->size() * 4), 4);
+            std::memcpy(ix.cpu, ind->data(), ind->size() * 4);
+            vkCmdBindIndexBuffer(Cb(), ix.buf, ix.off, VK_INDEX_TYPE_UINT32);
+            float pc[20] = {};
+            std::memcpy(pc, eye_m, 64);
+            vkCmdPushConstants(Cb(), layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), pc);
+            vkCmdDrawIndexed(Cb(), uint32_t(ind->size()), 1, 0, 0, 0);
         }
     }
 }

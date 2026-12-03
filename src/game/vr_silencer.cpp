@@ -21,6 +21,8 @@
 #include "core/log.h"
 #include "xr.h"
 
+using namespace kernel;
+
 namespace game {
 bool VrGunLocal(float* A, float* muzzle);  // vr_gun.cpp: the gun's axes and its muzzle in local space, as drawn
 bool HudShown();  // hud.cpp: the player's hud is up (in play)
@@ -34,6 +36,11 @@ uint8_t WeaponType(uint32_t weapon);  // the gun's type (a silencer fits every g
 int SuppressorHeld(uint32_t& weapon);  // -1 the held gun takes none, 0 off, 1 on; weapon: the held one
 bool RequestSuppressorAnim(bool attach);  // the game's own attach (true) or detach animation
 void PickupMessage(int kind);              // the game's pickup message (its sound and line), 4 the suppressors
+uint32_t HeldAnim();                       // the held gun's animation (+0xD8: 0x17 attach asked, 0x19 running)
+bool CancelSuppressorAttach();             // that attach back to idle, the flag off
+double LevelSeconds();                     // since this level's play began, -1 none
+int LevelId();                             // the level in play
+int MissionLevel(int m);                   // mission m's level (0..7)
 }  // namespace weapons
 
 namespace game {
@@ -58,6 +65,39 @@ constexpr float kMuzzleReach = 0.07f;  // this near the end of the barrel (to pu
 // (to put it on: the reach runs from 4 cm behind the muzzle to 10 cm ahead of it, where the silencer goes: user
 // 2026-11-29, the AK's hard to make stick)
 constexpr float kAttachBack = 0.04f, kAttachAhead = 0.10f;
+
+// mission 2 (user 2026-12-02): it starts with the game's own attach on the pistol (its +0.5 s, the flag set by itself
+// again ~7 s on: NOTES 2026-11-24/25). In vr that's called off: the mission starts with the silencer off, a tip says
+// to grip the end of the barrel, and that grip runs the same attach
+std::atomic<bool> g_m2_tip{false};
+int64_t g_m2_keep_off = 0;  // the game's flag taken off again till then (unless our attach asked)
+
+// the game's own in-game hint (its font, size, place in the middle and colour) with our text: what FUN_0012B3C0 does
+// for hint N (HINT_INGAME_%d looked up) without the lookup. The hud (*0x2D12E4 +0x0C): +0x22A4 the hint's number
+// (only tested against the five that pause the game, 0x28AA80: ours is none of them), +0x2114 its text (UTF-16, 0xC8
+// chars), +0x22B0 its colour (the game's: 0.408 0.616 0.459 1); its state machine (0x1315AC) takes it from there.
+// Shown only while no hint waits; false if one does
+constexpr uint32_t kOurHint = 0x7F00;
+bool ShowGameHint(const char* text) {
+    uint32_t list = R32(0x2D12E4), hud = list ? R32(list + 0x0C) : 0;
+    if (!hud || G<uint16_t>(hud + 0x2114) || !G<uint8_t>(0x2F3B0E)) return false;
+    size_t n = std::min<size_t>(std::strlen(text), 0xC7);
+    for (size_t i = 0; i < n; i++) G<uint16_t>(hud + 0x2114 + uint32_t(i) * 2) = uint8_t(text[i]);
+    G<uint16_t>(hud + 0x2114 + uint32_t(n) * 2) = 0;
+    W32(hud + 0x22A4, kOurHint);
+    const float colour[4] = {0.40784f, 0.61569f, 0.45882f, 1.0f};
+    for (int i = 0; i < 4; i++) G<float>(hud + 0x22B0 + uint32_t(i) * 4) = colour[i];
+    return true;
+}
+
+// ours taken down: still waiting (+0x22A4 ours), its text cleared; up (+0x2110 ours), the text it draws (+0x1F80,
+// copied there by 0x131BDD) emptied, so the rest of its showing draws nothing. Another hint is left alone
+void ClearGameHint() {
+    uint32_t list = R32(0x2D12E4), hud = list ? R32(list + 0x0C) : 0;
+    if (!hud) return;
+    if (R32(hud + 0x22A4) == kOurHint) G<uint16_t>(hud + 0x2114) = 0, W32(hud + 0x22A4, ~0u);
+    if (R32(hud + 0x2110) == kOurHint) G<uint16_t>(hud + 0x1F80) = 0;
+}
 
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -118,6 +158,52 @@ void VrSilencerTick() {
     GroundTick();
     uint32_t weapon = 0;
     int on = weapons::SuppressorHeld(weapon);
+    {
+        const double t = weapons::LevelSeconds();
+        const bool m2 = xr::Active() && t >= 0 && weapons::LevelId() == weapons::MissionLevel(1);
+        const int64_t now = NowMs();
+        // (a restart of the mission: its clock starts again, the attach comes again)
+        static double last_t = -1;
+        if (!m2 || t < last_t) g_m2_tip = false, g_m2_keep_off = 0;
+        last_t = t;
+        // the start's attach (asked or running, not ours: ours sets g_wait_until), in its first 20 s
+        const uint32_t anim = weapons::HeldAnim();
+        if (m2 && t < 20 && weapon && (anim == 0x17 || anim == 0x19) && now >= g_wait_until && !g_m2_keep_off) {
+            weapons::CancelSuppressorAttach();
+            g_owned.insert(weapons::WeaponType(weapon));
+            g_m2_keep_off = now + 12000;
+            g_m2_tip = true;
+            LOGR("vr silencer: mission 2's opening attach called off (0x%X at %.1f s): the tip shown", anim, t);
+        }
+        if (g_m2_keep_off && now < g_m2_keep_off && now >= g_wait_until && weapon &&
+            (on == 1 || anim == 0x17 || anim == 0x19)) {
+            weapons::CancelSuppressorAttach();
+            LOG_FIRST(4, "vr silencer: mission 2: the game's own silencer taken off again");
+            on = on == 1 ? 0 : on;
+        }
+        if (on == 1 && now >= g_wait_until) g_m2_tip = false;  // on: by the grip (or the game's after the window)
+        // the tip: the game's hint in the middle of the view (user 2026-12-02: its font and size, no border), once, 1 s
+        // after the attach was called off, and gone after 10 s or as soon as the silencer's on, whichever's first; never
+        // again once it's been put on (the player isn't pushed to play the mission one way)
+        static bool put_on_once = false;
+        static int64_t tip_at = 0, shown_at = 0;
+        if (on == 1 && g_m2_keep_off == 0 && m2) put_on_once = true;
+        if (!g_m2_tip || put_on_once) {
+            if (shown_at) ClearGameHint();
+            tip_at = shown_at = 0;
+            g_m2_tip = false;
+        } else if (!tip_at) {
+            tip_at = now + 1000;
+        } else if (!shown_at && now >= tip_at && on == 0 && HudShown() &&
+                   ShowGameHint("Grip the end of the barrel to apply the silencer")) {
+            shown_at = now;
+            LOGR("vr silencer: mission 2's tip shown");
+        } else if (shown_at && (now - shown_at >= 10000 || on == 1)) {
+            ClearGameHint();
+            g_m2_tip = false;  // (shown_at stays: once a start)
+            LOGR("vr silencer: mission 2's tip taken down (%s)", on == 1 ? "the silencer's on" : "10 s up");
+        }
+    }
     g_on.store(on == 1, std::memory_order_relaxed);
     if (on < 0 || !weapon) return;
     if (on == 1) g_owned.insert(weapons::WeaponType(weapon));
@@ -136,6 +222,7 @@ void VrSilencerTick() {
     if (retry >= 0 && now_ms < retry_until) {
         if (weapons::RequestSuppressorAnim(retry == 1)) {
             g_wait_until = now_ms + 3500;
+            if (retry == 1) g_m2_keep_off = 0, g_m2_tip = false;
             xr::Pulse(0, 0.7f, 0.06f);
             LOGR("vr silencer: the game's %s, after waiting for the gun", retry ? "attach" : "detach");
             TestEvent(retry ? "silencer_on" : "silencer_off");
@@ -164,6 +251,7 @@ void VrSilencerTick() {
             return;
         }
         g_wait_until = now_ms + 3500;
+        g_m2_keep_off = 0, g_m2_tip = false;
         xr::Pulse(0, 0.7f, 0.06f);
         LOGR("vr silencer: the end of the barrel gripped: the game's attach");
         TestEvent("silencer_on");

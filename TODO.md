@@ -131,7 +131,9 @@
       take step found (NOTES "suppressor pickup hunt"); the apply for kind 4 not yet
 - [x] (2026-11-24, headset shots) our silencer model (on the muzzle, the hip, the hand) and the white icon under
       the grenades while it's carried off the gun
-- [ ] the game's attach: mission 2 starts it by itself (busy 0x13 at +0.5 s, the flag at +7.1 s, done +9.5 s):
+- [x] (built 2026-12-02, user: mission 2 starts without it) mission 2's opening attach called off in vr, a tip over the
+      off hand "Grip the end of the barrel to apply the silencer", the grip there runs the game's attach: the user's test
+- [x] (old) the game's attach: mission 2 starts it by itself (busy 0x13 at +0.5 s, the flag at +7.1 s, done +9.5 s):
       find what sets busy there, then start it at the twist (its last part: from ~6 s in?), the pickup spawn and
       "to the inventory instead of applied" after; round 2 (2026-11-25): busy and the weapon's anim id
       (+0xD8, 0x19 attach) are outputs (written by hand, nothing starts); 17 +0xB4 writers ruled out (NOTES); round 3: the request is +0xD8 = 0x17
@@ -140,7 +142,6 @@
       the flag (and the sound) follow; dev_silencer cycle tests both
 - [x] (2026-11-25, headset) the levels' own suppressors go into the inventory instead of onto the gun (the game's
       attach called off, mission 2's start tested); the icon dark without one, glowing with one
-- [ ] a level's placed suppressor pickup walked over (not mission 2's scripted one): check it lands in the inventory
 - [x] (built 2026-11-24, headset shots with test hands) the WA2000's scope as a lens: a third replay from the
       scope, its picture on the eyepiece with a reticle (NOTES "scopes"). Still: the user's own check that it's
       sharp, aligned and smooth at the eye; the frame rate while scoped; X2/X5 zoom levels (now about 4x)
@@ -235,14 +236,15 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       each sample found or not found), rounds riding with the magazine, the floor height, racking loaded
 - [x] (user, 2026-11-23: now) guns that don't lock back (AK, M16, M249) show their handle held back when empty, as the
       pistol's slide (the real bolt's lock is on the gun's far side, not easily seen)
-- [ ] (user, 2026-11-25) lock back only where the real gun does (M16, G36, WA2000, pistols); the M16's bolt back,
-      its charging handle home: built, untested (the headset was off the network); confirm bone 90 is the bolt
+- [x] (user, 2026-11-25) lock back only where the real gun does (M16, G36, WA2000, MP5 by the user, pistols): built.
+      2026-12-02: the M16's bone 90 is Flap_Bone, its dust cover (its .db; the model has no bolt): it swings open on its
+      lower edge now instead of sliding 7 cm: the user's test
 - [x] the game's own rack sounds: AK AkCock0/AkCock1, pistol PstBrch0/PstBbrch1, found by recording and played
       from where the game's draw played them (NOTES 2026-11-22)
-- [ ] hear them on the headset (dev_racksound or a real rack); the other guns' are in (built 2026-11-22)
+- [x] heard on the headset (user 2026-12-02: the rack sounds play; no complaint on any gun tested)
 - [x] the magazine sounds: AkUnld0 / AkLd0, PstUnld0 / PstLd0 on eject (A, by hand, knocked) and seat (built
       2026-11-22, not yet heard)
-- [ ] AkLd1 / PstLd0b / PstCockP1 if they fit a step (offsets unconfirmed: NOTES)
+- [x] (dropped, user 2026-12-02: no gun tested is missing a sound) AkLd1 / PstLd0b / PstCockP1
 - [ ] later: the rack sound synced to the hand (the pull's part as it goes back, the release's when let go; held
       back longer, the release waits); the AK's is already two sounds (AkCock0, AkCock1)
 - [x] (2026-11-27, built) button prompts in the Quest's names: hints (kVrButtons), pickups, the menus' plain labels
@@ -273,7 +275,8 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [ ] the P90's magazine is held upright in the fist like the others (it lies flat on the gun: held along the
       forearm would suit it); the M249's belt stays in the gun with the box out
 - [ ] a round flying out of the port when racked loaded (a shell/round model to throw: find the game's casing)
-- [ ] a dropped magazine stays drawn only while the same gun is held (one drop at a time)
+- [x] (built 2026-12-02) dropped magazines copied from their gun's draw, drawn whatever gun's in hand, up to 12, gone when
+      every player is 15 m off or the level's play starts again (user): the user's test
 - [ ] the thumb: rests too flat/broken-looking on the thumb rest, and its twist (curl, kThumbRest,
       kThumbTwist in vr_gun.cpp); every finger wrapping on whatever the hand grips
 - [x] (2026-11-27, dev hands) the elbow rolls over counter-clockwise when the hand reaches to the chest (the IK's pole:
@@ -469,13 +472,14 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [ ] the SPAS's and Remington's shell in the hand (failed before the pinch fix of 2026-11-27: check again)
 - [ ] M16+M203: after its shot, pushing the M203's barrel forward quickly doesn't open it; after firing it, the game
       plays its reload animation (user: no animation, the barrel worked by hand only)
-- [ ] magnum: it can fire while open, or the game's own reload starts (checklist fail)
+- [x] magnum: it can't fire while open (user 2026-12-02: the checklist's fail was mislabelled)
 - [ ] magnum: taking a speed loader at the chest with the off hand's grip, held between thumb and fingers (fail):
       it shows only the rounds left from the last load (or one); taken at the chest it should be a full loader of six (user)
 - [ ] magnum: a game animation still takes over the magnum or the hands while it's out (fail): after every shot it
       plays the hammer clicking back; keep the gun's parts moving (and the sound) but not the arms or hands (user).
       2026-12-01: every arm bone frozen as settled (not relative to the gun hand, which the pull turned): test
-- [ ] magnum: spinning the cylinder by hand: a small buzz as the hand makes contact, and a spin sound (user)
+- [ ] magnum: spinning the cylinder by hand (built 2026-12-02): a light buzz in the swiping hand at contact, a barely felt
+      one in the gun's; a tick (MgnLd1's click) per chamber going past, a faint buzz with each: the user's test
 
 ## From the user's run of 2026-11-29 (2026-12-01)
 - [x] G36C stock: modelled from the user's photos (tools/g36stock.py), baked from the gun's texture (user: looks good; 12.5% smaller since)
@@ -483,9 +487,11 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [ ] HD on, guns unchanged (user): read the "hd: gun list texture" lines; gun skins with no pack image need pairs
       (the PS2 pack's gun sheets may be laid out differently: match by hand on review sheets)
 - [ ] the invisible fence that blocks the path (HD off; S:\BlackQuest_videos6-12-01\PLAN.md item 4)
-- [ ] magnum's "barrel's end from the muzzle" measures 0.54 m off (the tip finder picks the wrong part); its shots
-      come from the muzzle frame, which lines up: only the log's wrong
+- [x] (2026-12-02) magnum's "barrel's end from the muzzle" log: the tip finder took bone 75, the magnum's barrel is 111
+      (BarrelRoot shared with LogBarrel): the next log to check
 - [ ] spent shells (user 2026-12-01): ejected from a fixed place now; they should leave each gun's ejection port as
       drawn in the hand, flying out the way the port faces, moving with the gun
 - [ ] ejection ports on the wrong side (user 2026-12-01): every gun whose port is modelled on the left (the AK's,
       see "later" above; check each gun) mirrored to the right as the real gun has it, with its ejection to match
+- [ ] mission 1's pistol started empty (user 2026-12-02): built a load from the reserve for a gun first held empty in a
+      level's first 30 s, and the kept slides dropped at a level's start: the user's test (the log says which it was)

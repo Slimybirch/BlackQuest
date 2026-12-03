@@ -46,6 +46,7 @@ std::atomic<bool> g_fire_held{false};  // the game's fire trigger as the pad las
 bool VrFireHeld() { return g_fire_held.load(std::memory_order_relaxed); }
 
 namespace {
+std::atomic<int64_t> g_shoulder_switch_ms{0};  // when the last weapon switch over the shoulder began (VrShoulderSwitching)
 
 constexpr uint32_t kStance = 0x2E0;    // player: eye height over its position, lower crouched (eye = y + this - 0.2)
 constexpr uint16_t kThumbL = 1 << 6;   // pad button: the crouch action's default
@@ -89,6 +90,13 @@ struct Body {
 } g;
 
 }  // namespace
+
+// a weapon switch over the shoulder began within the last 1.5 s (hooks.cpp: the weapon on the ground is kept out of
+// it, user 2026-12-02: the switch took the gun lying by the player instead of the next one carried)
+bool VrShoulderSwitching() {
+    const int64_t at = g_shoulder_switch_ms.load(std::memory_order_relaxed);
+    return at && NowMs() - at < 1500;
+}
 
 bool VrMeleeHidden() { return NowMs() < g.melee_hide_until; }
 void VrToggleGunFingers();  // vr_gun.cpp
@@ -166,6 +174,9 @@ bool VrMenuOverPlay(bool hints) {
 
 void VrControls(input::Pad& pad) {
     int64_t now = NowMs();
+    // the settings panel open: the right stick scrolls it (menu.cpp), so it's not the d-pad's up and down for the
+    // game's menu beside it (user 2026-12-02)
+    if (app::MenuOpen()) pad.ry = 0;
     if (pad.ry > kStickPress) pad.buttons |= 1 << 0;
     if (pad.ry < -kStickPress) pad.buttons |= 1 << 1;
     // the fire mode's press (the stick up): a very small buzz in the gun hand (user; the game plays the gun's own
@@ -195,8 +206,16 @@ void VrControls(input::Pad& pad) {
             float right = d[0] * std::cos(yaw) - d[2] * std::sin(yaw);
             float back = d[0] * std::sin(yaw) + d[2] * std::cos(yaw);
             float e[3] = {right - kShoulderRight, back - kShoulderBack, d[1] - kShoulderUp};
-            g.grip_switch = e[0] * e[0] + e[1] * e[1] + e[2] * e[2] < kShoulderReach * kShoulderReach;
-            if (g.grip_switch) g.switch_until = now + kPulse;
+            const bool ball = e[0] * e[0] + e[1] * e[1] + e[2] * e[2] < kShoulderReach * kShoulderReach;
+            // or anywhere over the right shoulder, beside or behind the head (user 2026-12-02: a reach up over the
+            // shoulder missed the 12 cm ball, and by a pickup its grip took the gun on the ground instead): right of
+            // the head's middle, no further forward than the face, from chest height up, within an arm's reach
+            const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            const bool over = right > 0.02f && back > -0.03f && d[1] > -0.25f && dist < 0.5f;
+            g.grip_switch = ball || over;
+            LOGR("vr body: right grip at right %.2f back %.2f up %.2f from the head: %s", right, back, d[1],
+                 g.grip_switch ? "a switch over the shoulder" : "not the shoulder");
+            if (g.grip_switch) g.switch_until = now + kPulse, g_shoulder_switch_ms.store(now, std::memory_order_relaxed);
         }
         if (!g.grip_switch) VrToggleGunFingers();  // own hands: the grip opens or closes the gun hand
     }

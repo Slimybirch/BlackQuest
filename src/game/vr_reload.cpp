@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,7 @@ namespace weapons {
 std::string HeldCode();  // weapons.cpp
 bool GunWaves(const std::string& code, std::vector<uint8_t>& out);  // the gun's .wdd from the disc
 bool GunDb(const std::string& code, std::vector<uint8_t>& out);     // its .db
+double LevelSeconds();  // since this level's play began, -1 none
 uint32_t HeldWeapon();
 }
 
@@ -152,8 +154,8 @@ struct GunParts {
     // close on an empty chamber (the ak, p90; the uzi, mac-10 and m249 fire from an open bolt that rides
     // forward), a fresh magazine's rounds then waiting for a rack all the same
     bool hold_open = false;
-    // the part the lock holds back, when it isn't the slide (the m16's bolt: its charging handle stays home, user);
-    // -1 the slide
+    // the part the lock shows on, when it isn't the slide (the m16's dust cover, bone 90 Flap_Bone, swung open: its
+    // model has no bolt; its charging handle stays home, user); -1 the slide
     int lock_bone = -1;
     int take = 0;  // where it's taken: kTakeChest, kTakeShoulder (over the left), kTakeWaist (low, near the waist)
     int root = -1;  // the gun's root bone (the round's place in the gun when the game has hidden it)
@@ -446,7 +448,9 @@ uint32_t FindGunSound(const GunAudio& g, const GunSound& s) {
 // a gun's sound by its name in the .db's wave dictionary (entries: u32 0x0043CDC0, rate, 4, length, ..., the sample's
 // offset in the .wdd at +0x40, its name at +0x60), played from the .wdd as read from the disc. Both files read once
 // a gun. false: no such sound
-bool PlayNamedSound(const std::string& gun, const char* name) {
+// (from, part: a slice of it in bytes, whole 36-byte blocks; part 0 the rest of it)
+bool PlayNamedSound(const std::string& gun, const char* name, uint32_t from = 0, uint32_t part = 0,
+                    float gain = kSoundGain) {
     const std::string code = gun == "B203" ? "BNS" : gun;  // the M203's sounds are in the M16's files
     struct Files {
         std::vector<uint8_t> db, wdd;
@@ -475,9 +479,10 @@ bool PlayNamedSound(const std::string& gun, const char* name) {
         std::memcpy(&len, &db[o + 12], 4);
         std::memcpy(&off, &db[o + 0x40], 4);
         len -= len % 36;  // whole adpcm blocks
-        if (!len || uint64_t(off) + len > wdd.size()) return false;
-        sound::CueAdpcm(wdd.data() + off, len, rate, kSoundGain);
-        LOGR("vr reload: %s %s from the disc (%u bytes at %u Hz)", code.c_str(), name, len, rate);
+        if (!len || uint64_t(off) + len > wdd.size() || from >= len) return false;
+        len = part ? std::min(part, len - from) : len - from;
+        sound::CueAdpcm(wdd.data() + off + from, len, rate, gain);
+        if (!part) LOGR("vr reload: %s %s from the disc (%u bytes at %u Hz)", code.c_str(), name, len, rate);
         return true;
     }
     LOG_FIRST(8, "vr reload: %s has no sound %s", code.c_str(), name);
@@ -587,6 +592,10 @@ float g_rack_at[3], g_rack_to[3];  // the rack zone's ends in C (renderer, each 
 float g_rack_up[3], g_rack_fwd[3];  // the rack part's up and forward (to the muzzle) in C
 bool g_rack_ok = false;
 std::atomic<bool> g_near_rack{false};  // the off hand at a part or the chest (the fore-grip mustn't take that grip)
+// the off hand at a shotgun's pump (its rack zone, 6 cm): the fore-grip takes there too (user 2026-12-02: after
+// loading shells no grip on the pump took; the log had the hand 1-4 cm from the pump and 25 cm from the fore-grip's
+// point, the game's palm it's measured from gone off with the shell's pose)
+std::atomic<bool> g_near_pump{false};
 std::atomic<bool> g_rack_held{false};
 bool g_rack_back_cued = false;
 bool g_well_ok = false;
@@ -880,16 +889,16 @@ void DevReloadScript(const std::string& code, int state, float yaw, float pitch,
         if (step == 26 || step == 27) {
             h[0].pos[0] = head[0] - sy * kChestAhead, h[0].pos[2] = head[2] - cy * kChestAhead;
             h[0].pos[1] = head[1] - 0.5f * (kChestTop + kChestBottom);
-            h[0].trigger = step == 27 ? 1.0f : 0.0f;
+            h[0].grip = step == 27 ? 1.0f : 0.0f;
         }
-        if (step == 28) h[0].trigger = 1, ahead(-0.20f, -0.04f, -0.40f, h[0].pos);  // before the eyes, left of the gun
+        if (step == 28) h[0].grip = 1, ahead(-0.20f, -0.04f, -0.40f, h[0].pos);  // before the eyes, left of the gun
         if (step == 29) {
             std::lock_guard lock(g_lock);
             if (g_well_ok) {
                 for (int i = 0; i < 3; i++) c[i] = g_well[i] - g_rack_up[i] * 0.03f;
                 to_local(c, h[0].pos);
             }
-            h[0].trigger = 1;
+            h[0].grip = 1;
         }
         if (step >= 30 && step <= 33) {
             float along = step == 32 ? -0.06f + (t - 14.5f) / 0.2f * 0.08f : step == 33 ? 0.02f : -0.06f;
@@ -1091,6 +1100,31 @@ void VrReloadTick() {
     static uint16_t last_clip = 0;
     static std::string last_clip_code;
     if (last_clip_code != code) last_clip_code = code, last_clip = clip;
+    {
+        // a level's start (user 2026-12-02: mission 1's pistol started empty, the game's own load at the start is a
+        // reload, held off here): the slides kept from the last level are dropped, and each gun first held in the
+        // level's first 30 s with nothing in it is loaded from its reserve
+        static double level_t = -1;
+        static std::set<std::string> seen;
+        const double t = weapons::LevelSeconds();
+        if (t >= 0 && (level_t < 0 || t < level_t)) {
+            seen.clear(), g_kept.clear();
+            g_locked = g_spent = false, g_pending = 0, g_slide = 0;
+            last_clip = clip;
+        }
+        level_t = t;
+        if (t >= 0 && t < 30 && !seen.count(code)) {
+            seen.insert(code);
+            if (!clip && !g_pending && reserve && g_state == 0 && !g_racking) {
+                clip = uint16_t(std::min<uint32_t>(reserve, a.size));
+                reserve = uint16_t(reserve - clip);
+                g_locked = g_spent = false, g_slide = 0;
+                last_clip = clip;
+                LOGR("vr reload: %s empty at the level's start (%.1f s): loaded %u from the reserve (%u left)", code.c_str(),
+                     t, clip, reserve);
+            }
+        }
+    }
     // the SPAS 12's modes (user): pump (the game's, its only one) and semi-auto, ours, on the fire-mode button: a
     // click and the button's buzz (vr_body.cpp). Kept per gun while it's put away
     static std::map<std::string, bool> semi;
@@ -1234,8 +1268,9 @@ void VrReloadTick() {
         if (now - last > std::chrono::milliseconds(200)) a_was = hand[1].primary;
         last = now;
     }
-    // a shell is pinched (user: thumb and index finger): taken and held on the off hand's trigger, not its grip
-    float take = g_parts.shells && !g_parts.launcher ? hand[0].trigger : hand[0].grip;
+    // a shell is taken and held on the off hand's grip like every other gun's round (user 2026-12-02: the trigger on
+    // one weapon was confusing); still drawn pinched between the thumb and index finger
+    float take = hand[0].grip;
     bool a_edge = hand[1].primary && !a_was, grab = take > 0.6f, grab_edge = grab && !grab_was;
     if (g_parts.shells) a_edge = false;  // no magazine to drop
     // A while the game's logic is paused (a tip waits for A: user 2026-11-27, it dropped the magazine) is the game's:
@@ -1268,7 +1303,7 @@ void VrReloadTick() {
     static bool grip_was = false;
     bool grip = hand[0].grip > 0.6f, grip_edge = grip && !grip_was;
     grip_was = grip;
-    bool near_rack = false;
+    bool near_rack = false, near_pump = false;
     {
         std::lock_guard lock(g_lock);
         if (g_rack_ok) {
@@ -1280,6 +1315,7 @@ void VrReloadTick() {
             for (int i = 0; i < 3; i++) d2 += (v[i] - a[i] * t) * (v[i] - a[i] * t);
             float reach = g_parts.rack_reach > 0 ? g_parts.rack_reach : kRackReach;
             near_rack = d2 < reach * reach;
+            near_pump = g_parts.shells && !g_parts.launcher && d2 < 0.06f * 0.06f;
             // diagnostic: how close the off hand is twice a second while it's within 12 cm and not racking, and
             // where from the rack point (cm: out along the zone, up, toward the muzzle), to fit the zone by
             static auto told = std::chrono::steady_clock::now();
@@ -1295,6 +1331,7 @@ void VrReloadTick() {
             }
         }
     }
+    g_near_pump = near_pump && state == 0;
     near_rack = near_rack && (state == 0 || state == 1) && !VrLeftOnGun() && !g_parts.shells;
     // at the magazine in the gun (its body, not the gun round it)
     bool near_mag = false;
@@ -1520,15 +1557,35 @@ void VrReloadTick() {
                 for (int i = 0; i < 3; i++) r[i] = hc[i] - c[i];
                 for (int i = 0; i < 3; i++) v[i] = U[i] * hand[0].vel[0] + U[3 + i] * hand[0].vel[1] + U[6 + i] * hand[0].vel[2];
                 dist = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+                static bool touching = false;
+                bool touch = false;
                 if (state == 0 && dist < kCylReach) {
                     rv[0] = r[1] * v[2] - r[2] * v[1], rv[1] = r[2] * v[0] - r[0] * v[2], rv[2] = r[0] * v[1] - r[1] * v[0];
                     float w = (rv[0] * ax[0] + rv[1] * ax[1] + rv[2] * ax[2]) / std::max(dist * dist, kCylRadius * kCylRadius);
                     if (std::fabs(w) > std::fabs(g_cyl_rate) && std::fabs(w) > 3) g_cyl_rate = std::clamp(w, -40.0f, 40.0f);
                     if (std::fabs(w) > 6) TestEvent("cyl_spin");
+                    touch = std::fabs(w) > 3;
                 }
+                // the swiping hand meeting the cylinder: a light buzz in it, a barely felt one in the gun's (user
+                // 2026-12-02)
+                if (touch && !touching) xr::Pulse(0, 0.25f, 0.03f), xr::Pulse(1, 0.06f, 0.02f);
+                touching = touch;
             }
             if (dev_spin) g_cyl_rate = 25;
+            const float chamber = 3.14159265f / 3;
+            const int was = int(std::floor(g_cyl_spin.load() / chamber));
             g_cyl_spin = std::fmod(g_cyl_spin.load() + g_cyl_rate * dt, 2 * 3.14159265f);
+            // its spin heard: the disc has no spin sound for it, so each chamber going past ticks (the cylinder stop
+            // dragging over it): MgnLd1's sharp click (its blocks 21-34, ~20 ms), louder the faster, at most 25 a
+            // second; a barely felt tick in the gun hand with each
+            static auto last_tick = tnow;
+            if (int(std::floor(g_cyl_spin.load() / chamber)) != was && std::fabs(g_cyl_rate) > 0.5f &&
+                std::chrono::duration<float>(tnow - last_tick).count() > 0.04f) {
+                last_tick = tnow;
+                PlayNamedSound(code, "MgnLd1", 21 * 36, 14 * 36,
+                               kSoundGain * std::clamp(std::fabs(g_cyl_rate) / 30, 0.25f, 0.7f));
+                xr::Pulse(1, 0.05f, 0.01f);
+            }
             g_cyl_rate *= std::exp(-1.2f * dt);
             if (std::fabs(g_cyl_rate) < 0.5f) {
                 // coasting to a stop: it settles on a chamber (sixths)
@@ -1833,8 +1890,8 @@ void VrReloadTick() {
         }
     }
     g_rack_held = g_racking || pump_mode;
-    // the off hand's trigger is the pinch while it takes or holds a shell (not the game's grenade)
-    xr::TakeLeftTrigger((g_parts.shells && !g_parts.launcher && (chest || state == 2)) || g_m203_trigger);
+    // the off hand's trigger: the M203's (a shell is taken on the grip now, user 2026-12-02)
+    xr::TakeLeftTrigger(g_m203_trigger);
     g_launch_loaded = g_parts.launcher && (clip > 0 || g_pending > 0);
     // the slide: locks back as the last round goes; the off hand's grip held at the slide (or handle) pulls it back
     // along the barrel (taken above); let go and it runs forward, chambering a round if it was locked or pulled
@@ -1996,6 +2053,7 @@ bool VrGunParts(int& mag, int& slide, float& travel, float* mid, float* up, bool
 }
 // the off hand is racking, or at a part or the chest (its grip is the reload's, not the fore-grip's)
 bool VrRacking() { return g_near_rack.load(std::memory_order_relaxed); }
+bool VrNearPump() { return g_near_pump.load(std::memory_order_relaxed); }
 // the off hand holds the slide or handle (its fingers close on it)
 bool VrRackHeld() { return g_rack_held.load(std::memory_order_relaxed); }
 // game thread: the slide or handle in the off hand (not a pump or tube: those are worked from the fore-grip)

@@ -42,6 +42,10 @@ void VrGunUsed(const float* frame);  // d3d8.cpp: transform slot 4 [5..15]
 }
 namespace weapons {
 std::string HeldCode();  // weapons.cpp
+double LevelSeconds();   // since this level's play began, -1 none
+}
+namespace coop {
+bool PartnerFeet(float out[3]);  // coop.cpp: the partner's body in this level (game thread)
 }
 
 namespace game {
@@ -58,6 +62,7 @@ float VrHandle();
 bool VrGunParts(int& mag, int& slide, float& travel, float* mid, float* up, bool& measure, float& top, float& bottom,
                 int& bullets);
 bool VrRacking();
+bool VrNearPump();  // vr_reload.cpp: the off hand at a shotgun's pump
 bool VrRackHeld();
 bool VrSlideHeld();
 float VrMagOutSeconds();
@@ -375,6 +380,11 @@ void RotateOnto(const float* a, const float* b, float* R) {
 std::mutex g_scope_lock;
 float g_scope_a[9], g_scope_p[3];
 int64_t g_scope_ms = 0;
+// the scope's glass as the gun's drawn (ScopeFromDraw): the eyepiece from the grip in that frame, and the drawn gun's
+// turn against it since it settled (user 2026-12-02: the glass wandered around the scope as the drawn gun moved
+// in the hand against the controller)
+float g_scope_fit[3], g_scope_turn[9];
+int64_t g_scope_fit_ms = 0;
 
 // a hand's aim orientation and grip position in C, for the head angles the camera was built from. kick: the gun hand
 // with the recoil on it. With the off hand on a long gun, the gun hand's barrel turns to point at it
@@ -1071,7 +1081,10 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
     const bool glock = code == "GK1" || code == "GK5";
     // (the walther gripped: the game's own left hand on it, user 2026-12-02 "why not use this gun's original grip";
     // ours, WaltherCradle, never looked right to the user. Free, it's the pistol's like every gun's)
-    if (code == "SMG" || code == "SM5" || glock || free_left) {
+    // (user 2026-12-02, after the game's own: "use the M16 off hand grip for the walther": the M16's left hand at its
+    // angle to the gun's root, kM16Left, on the walther's root, the palm at its fore-grip)
+    const bool walther_m16 = (code == "SNR" || code == "SN5") && !free_left;
+    if (code == "SMG" || code == "SM5" || glock || free_left || walther_m16) {
         static const float kM16Left[9] = {0.0351f, 0.5319f, -0.8461f, -0.9744f, 0.2062f, 0.0892f,
                                           0.2219f, 0.8213f, 0.5255f};
         // the uzi (one-handed, user 2026-11-25): its free off hand as the pistol's, the pistol's left hand in the gun's
@@ -1111,7 +1124,7 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
                 for (int k = 0; k < 3; k++) v += root.m[i * 4 + k] * left[k * 3 + j];
                 hand.m[i * 4 + j] = v;
             }
-        {
+        if (!walther_m16) {
             // B = F R Q F (G: x and z flipped from C)
             float R[9];
             GunAxes(fr, R);
@@ -1192,7 +1205,8 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
             // (and while it cycles too: the user's run logged the hand a quarter turn off ours, the snapshot's, the
             // gun counted as cycling. The walther's hold is ours, set from the gun's frame, not its rocking root: it
             // needs none. A shotgun's gripping hand is the game's own on the pump and keeps it)
-            const bool our_hold = false;  // (the walther's gripping hand is the game's again, 2026-12-02: kept, as a shotgun's)
+            // (the walther's gripping hand: the M16's on its root again, 2026-12-02 late: ours, set each draw)
+            const bool our_hold = code == "SNR" || code == "SN5";
             for (int k = 3; k < 44; k++) {
                 const bool left_hand = 3 * k >= rig[0].hand && 3 * k <= rig[0].finger_hi;
                 if (left_hand && (free_left || our_hold)) continue;
@@ -1304,8 +1318,8 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
                 for (int i = 0; i < 5; i++) eased[h][i] += (want[i] - eased[h][i]) * k;
                 // the guns whose game left hand is borrowed (uzi, walther): the curl's direction from the mesh
                 // (the walther gripped: its own hand again, 2026-12-02: its pose's curl; free, the pistol's pose: the mesh's)
-                const bool borrowed = h == 0 && (code == "SMG" || code == "SM5" ||
-                                                 ((code == "SNR" || code == "SN5") && !g_left_on.load(std::memory_order_relaxed)));
+                // (gripped: the M16's on its root again, 2026-12-02 late: the mesh's curl too)
+                const bool borrowed = h == 0 && (code == "SMG" || code == "SM5" || code == "SNR" || code == "SN5");
                 CurlFingers(c, rig[h], found->second[h], eased[h], held || h == 1, borrowed, code);
             }
         }
@@ -1565,6 +1579,42 @@ struct MagShape {
 };
 std::map<uint64_t, MagShape> g_mag_shapes;  // by index count and bone (render thread)
 
+// a flap's hinge (the m16's dust cover): its vertices' lowest y and their middle in x and z, the side it's on (its x),
+// per mesh; false if this draw hasn't the bone
+bool FlapHinge(int bone, const uint8_t* vb, uint32_t stride, uint32_t vbytes, const void* indices, bool index16,
+               uint32_t count, int32_t base, float* hinge, float& side) {
+    static std::map<uint64_t, std::array<float, 4>> known;  // render thread
+    uint64_t key = uint64_t(count) << 16 | uint32_t(bone);
+    auto it = known.find(key);
+    if (it == known.end()) {
+        std::array<float, 4> h{0, 0, 0, 0};
+        float lo = 1e9f, sx = 0, sz = 0;
+        int n = 0;
+        std::set<int64_t> seen;
+        for (uint32_t i = 0; vb && indices && i < count; i++) {
+            int64_t v = int64_t(index16 ? static_cast<const uint16_t*>(indices)[i] : static_cast<const uint32_t*>(indices)[i]) + base;
+            if (v < 0 || (uint64_t(v) + 1) * stride > vbytes || !seen.insert(v).second) continue;
+            const uint8_t* p = vb + size_t(v) * stride;
+            int16_t ix[4];
+            std::memcpy(ix, p + 16, 8);
+            int top = 0;
+            for (int k = 1; k < 4; k++)
+                if (p[12 + k] > p[12 + top]) top = k;
+            if (ix[top] != bone || p[12 + top] < 128) continue;
+            float q[3];
+            std::memcpy(q, p, 12);
+            lo = std::min(lo, q[1]), sx += q[0], sz += q[2], n++;
+        }
+        if (n >= 4) h = {sx / n, lo, sz / n, 1};
+        it = known.emplace(key, h).first;
+        if (n) LOGR("vr reload: flap bone %d of mesh %u: %d vertices, hinge x %.3f y %.3f (z mid %.3f)", bone, count, n,
+                    h[0], h[1], h[2]);
+    }
+    if (it->second[3] == 0) return false;
+    hinge[0] = it->second[0], hinge[1] = it->second[1], hinge[2] = it->second[2], side = it->second[0];
+    return true;
+}
+
 const MagShape& MeasureMag(int bone, const uint8_t* vb, uint32_t stride, uint32_t vbytes, const void* indices,
                            bool index16, uint32_t count, int32_t base) {
     uint64_t key = uint64_t(count) << 16 | uint32_t(bone);
@@ -1712,18 +1762,32 @@ Aff HandMag(float yaw, float pitch, const Aff& rest) {
 }
 
 // a magazine out of the gun (dropped, knocked, thrown): it falls in the world (so it stays where it fell as the
-// player moves), turning to lie flat as it lands on the floor under the player, and stays a minute
+// player moves), turning to lie flat as it lands on the floor under the player. Each is copied once from its gun's
+// draw (vulkan.cpp: its triangles, vertices and texture) and then drawn in any gun's draw, so it stays through a
+// weapon switch, till every player is kDropGone from it (user 2026-12-02), or the level ends
 struct Drop {
-    bool on = false;
+    uint32_t id = 0;
+    std::string code;  // its gun
+    int rows[8];       // the bones its triangles are on (the magazine, its rounds, a speed loader's six)
+    int nrows = 0;
+    std::chrono::steady_clock::time_point at;  // when it left
+    bool captured = false;
     Aff w0;           // mesh → world as it left
     float v[3];       // world, m/s
     float land;       // seconds to the floor
     float axis[3];    // world: the turn that lays it flat
     float angle;
     float mid_w0[3];  // its middle as it left (world)
+    float rest[3];    // where it lies (world)
 };
-Drop g_drop;  // render thread
-constexpr float kDropStay = 60;
+std::vector<Drop> g_drops;  // render thread
+uint32_t g_drop_ids = 0;
+constexpr size_t kDropsKept = 12;  // the oldest goes past this many
+constexpr float kDropGone = 15;    // m
+// the partner's feet for the drops' distance (coop's state is the game thread's): sampled there (VrReticleTick)
+std::mutex g_partner_lock;
+bool g_partner_ok = false;
+float g_partner_feet[3];
 
 // game thread: a hand's grip point and its velocity in the game's world (metres, m/s), for a throw (vr_grenade.cpp)
 bool VrHandWorld(int hand, float* pos, float* vel) {
@@ -1812,20 +1876,25 @@ bool VrPlayerWorld(float* eye, float* fwd, float* floor_y) {
     return true;
 }
 
-void StartDrop(const Aff& from_c, const float* v_c) {
+void StartDrop(const Aff& from_c, const float* v_c, int bone, int bullets) {
     CamSnap cam;
     {
         std::lock_guard lock(g_cam_lock);
         cam = g_cam;
     }
     if (!cam.ok) {
-        g_drop.on = false;
         LOGR("vr reload: magazine dropped, no camera yet");
         return;
     }
     Aff c2w = CamToWorld(cam);
     Drop d;
-    d.on = true;
+    d.id = ++g_drop_ids;
+    d.code = HeldGunCode();
+    d.at = std::chrono::steady_clock::now();
+    d.rows[d.nrows++] = bone;
+    if (bullets >= 0) d.rows[d.nrows++] = bullets;
+    if (VrRevolver())  // the speed loader's six rounds go with it
+        for (int k = 12; k <= 27 && d.nrows < 8; k += 3) d.rows[d.nrows++] = k;
     d.w0 = Compose(c2w, from_c);
     float vr[3];
     RotOf(c2w, v_c, vr);
@@ -1847,27 +1916,21 @@ void StartDrop(const Aff& from_c, const float* v_c) {
         d.axis[0] = 1, d.axis[1] = 0, d.axis[2] = 0;
         d.angle = 1.5707963f;
     }
-    g_drop = d;
-    LOGR("vr reload: magazine dropped from %.2f %.2f %.2f (world), feet %.2f, lands in %.2f s", d.mid_w0[0],
-         d.mid_w0[1], d.mid_w0[2], cam.feet, d.land);
+    for (int i = 0; i < 3; i++) d.rest[i] = d.mid_w0[i] + d.v[i] * d.land - (i == 1 ? 4.9f * d.land * d.land : 0);
+    g_drops.push_back(d);
+    if (g_drops.size() > kDropsKept) g_drops.erase(g_drops.begin());
+    LOGR("vr reload: magazine %u (%s) dropped from %.2f %.2f %.2f (world), feet %.2f, lands in %.2f s (%zu lying)", d.id,
+         d.code.c_str(), d.mid_w0[0], d.mid_w0[1], d.mid_w0[2], cam.feet, d.land, g_drops.size());
 }
 
-// mesh → C of the dropped magazine now; false: none to draw
-bool DropNow(float t, Aff& out) {
-    if (!g_drop.on || t > kDropStay) return false;
-    CamSnap cam;
-    {
-        std::lock_guard lock(g_cam_lock);
-        cam = g_cam;
-    }
-    if (!cam.ok) return false;
-    float tf = std::min(t, g_drop.land), k = g_drop.land > 0 ? tf / g_drop.land : 1.0f;
+// mesh → world of a dropped magazine now: falling, turning flat as it lands, then lying there
+Aff DropWorld(const Drop& d) {
+    float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - d.at).count();
+    float tf = std::min(t, d.land), k = d.land > 0 ? tf / d.land : 1.0f;
     float R[9], to[3];
-    AxisAngle(g_drop.axis, g_drop.angle * k, R);
-    for (int i = 0; i < 3; i++) to[i] = g_drop.mid_w0[i] + g_drop.v[i] * tf - (i == 1 ? 4.9f * tf * tf : 0);
-    Aff w = Compose(Pivot(R, g_drop.mid_w0, to), g_drop.w0);
-    out = Compose(Inverse(CamToWorld(cam)), w);
-    return true;
+    AxisAngle(d.axis, d.angle * k, R);
+    for (int i = 0; i < 3; i++) to[i] = d.mid_w0[i] + d.v[i] * tf - (i == 1 ? 4.9f * tf * tf : 0);
+    return Compose(Pivot(R, d.mid_w0, to), d.w0);
 }
 
 // render thread, a gun list draw (the gun's, and the arms', which draw the magazine too): the magazine bone
@@ -1906,7 +1969,6 @@ void NoteGun(int bone, int slide, float travel, const float* mid, const float* u
     if (std::memcmp(now, last, sizeof now) == 0) return;
     std::memcpy(last, now, sizeof now);
     g_shapes.clear();
-    g_drop.on = false;
 }
 
 // ---- stocks: the viewmodels of the M16 (and its M203 and silver ones) and the M249 end at the receiver, a first
@@ -2359,6 +2421,15 @@ bool VrStockShell() {
     return code == "SHG" || code == "SH5" || code == "BNS" || code == "GRL";  // the M203's grenade (its stock is folded away there)
 }
 
+// the gun's barrel bone (its root in the gun list): 108 the pistols, smgs, shotguns and rpg, the magnum's 111, the
+// m249's 90, the grenade launcher's 105, the rest 75 (the tip finder took 75 for the magnum: its log read 0.54 m off)
+int BarrelRoot(const std::string& code) {
+    static const std::set<std::string> k108 = {"PST", "PS5", "GK1", "GK5", "SMG", "SM5", "SM3", "MC5",
+                                               "RM1", "RM5", "SHG", "SH5", "RPG"};
+    if (k108.count(code)) return 108;
+    return code == "HVY" || code == "HV5" ? 90 : code == "MGN" || code == "MG5" ? 111 : code == "GRL" ? 105 : 75;
+}
+
 // diagnostic, once per gun: the angle between its barrel in the mesh (its root bone's +z, the muzzle's way) and the
 // muzzle locator the hand aims by (the frame's forward), both in C before K (S·B, as the arms' palms)
 void LogBarrel(const float* frame, float (*c)[4], uint32_t count) {
@@ -2370,10 +2441,7 @@ void LogBarrel(const float* frame, float (*c)[4], uint32_t count) {
     }
     static std::set<std::string> told;
     if (told.count(code)) return;
-    int root = code == "HVY" || code == "HV5" ? 90 : code == "MGN" || code == "MG5" ? 111 : code == "GRL" ? 105 : 75;
-    static const std::set<std::string> k108 = {"PST", "PS5", "GK1", "GK5", "SMG", "SM5", "SM3", "MC5",
-                                               "RM1", "RM5", "SHG", "SH5", "RPG"};
-    if (k108.count(code)) root = 108;
+    const int root = BarrelRoot(code);
     told.insert(code);
     Frame f;
     std::memcpy(&f, frame, sizeof(f));
@@ -2403,9 +2471,7 @@ void LogMuzzleTip(const float* frame, float (*c)[4], const uint8_t* vb, uint32_t
     static std::set<std::string> told;
     if (!vb || !indices || told.count(code)) return;
     told.insert(code);
-    static const std::set<std::string> k108 = {"PST", "PS5", "GK1", "GK5", "SMG", "SM5", "SM3", "MC5",
-                                               "RM1", "RM5", "SHG", "SH5", "RPG"};
-    int root = k108.count(code) ? 108 : 75;
+    const int root = BarrelRoot(code);
     float tip[3] = {0, 0, -1e9f};
     for (uint32_t i = 0; i < count; i++) {
         int64_t v = int64_t(index16 ? static_cast<const uint16_t*>(indices)[i] : static_cast<const uint32_t*>(indices)[i]) + base;
@@ -2428,8 +2494,8 @@ void LogMuzzleTip(const float* frame, float (*c)[4], const uint8_t* vb, uint32_t
          d[0] * right[0] + d[1] * right[1] + d[2] * right[2], count);
 }
 
-bool VrPoseGun(float yaw, float pitch, const float* frame, float (*c)[4], const uint8_t* vb, uint32_t stride,
-               uint32_t vbytes, const void* indices, bool index16, uint32_t count, int32_t base) {
+bool PoseGunInner(float yaw, float pitch, const float* frame, float (*c)[4], const uint8_t* vb, uint32_t stride,
+                  uint32_t vbytes, const void* indices, bool index16, uint32_t count, int32_t base) {
     {
         // any switch of guns: a worked gun's held rest and arms start over (user 2026-11-27: the walther switched back
         // to from the M249, not a worked gun, kept the rest and arms from before; its right hand came out turned)
@@ -2593,15 +2659,25 @@ bool VrPoseGun(float yaw, float pitch, const float* frame, float (*c)[4], const 
         }
         return true;
     }
-    // the slide, held back by a lock or a hand: its bone back along the mesh's -z. A gun whose lock holds another
-    // part (the m16's bolt) moves that with the lock or the hand, its handle with the hand only
+    // the slide, held back by a lock or a hand: its bone back along the mesh's -z. A gun whose lock shows on another
+    // part moves its handle with the hand only
     const int lock_bone = VrLockBone();
     const float handle = lock_bone >= 0 ? VrHandle() : VrSlide();
-    for (auto [bone, by] : {std::pair{slide, handle}, std::pair{lock_bone, VrSlide()}}) {
-        if (bone < 0 || by <= 0.001f) continue;
+    if (slide >= 0 && handle > 0.001f) {
         Aff back = kIdentityAff;
-        back.m[11] = -travel * by;
-        SetBone(c, bone, Compose(Bone(c, bone), back));
+        back.m[11] = -travel * handle;
+        SetBone(c, slide, Compose(Bone(c, slide), back));
+    }
+    // that part: the m16's bone 90 is its dust cover (Flap_Bone in its .db, 2026-12-02: the model has no bolt; it slid
+    // back 7 cm as one), so it swings open on its lower edge, along the barrel, outward and down as the real one does
+    // when the bolt locks back (the edge measured from its vertices)
+    if (lock_bone >= 0 && VrSlide() > 0.001f) {
+        float hinge[3], side;
+        if (FlapHinge(lock_bone, vb, stride, vbytes, indices, index16, count, base, hinge, side)) {
+            const float a = 1.83f * VrSlide() * (side < 0 ? 1.0f : -1.0f);  // 105 degrees, its top edge outward
+            const float R[9] = {std::cos(a), -std::sin(a), 0, std::sin(a), std::cos(a), 0, 0, 0, 1};
+            SetBone(c, lock_bone, Compose(Bone(c, lock_bone), Pivot(R, hinge, hinge)));
+        }
     }
     // the rack point where the gun's own draw has it (not the arms', whose bones are another set)
     int rack_bone;
@@ -2728,7 +2804,7 @@ bool VrPoseGun(float yaw, float pitch, const float* frame, float (*c)[4], const 
     if (t < last_t && t < 0.5f) {
         float v[3];
         VrMagThrow(v);
-        StartDrop(VrMagFromHand() ? HandMag(yaw, pitch, rest) : last_gun, v);
+        StartDrop(VrMagFromHand() ? HandMag(yaw, pitch, rest) : last_gun, v, bone, bullets);
     }
     last_t = t;
     Aff gone{};
@@ -3029,8 +3105,13 @@ struct StockBakeJob {
     std::string code;
 };
 std::set<std::string> g_baked;  // guns whose bake the renderer has taken (render thread)
-std::map<uint32_t, std::shared_ptr<StockBakeJob>> g_bakes;
-void VrStockBakeStart(uint32_t key, std::vector<uint8_t> tex, uint32_t pitch, uint32_t tw, uint32_t th) {
+std::map<uint64_t, std::shared_ptr<StockBakeJob>> g_bakes;
+// a bake's key: the texture's address and the held gun (every gun's texture loads at one address in turn: keyed by the
+// address alone, the M16's bake stood in for the M249's, its right side's panels a plain grey: user 2026-12-02)
+uint64_t VrStockKey(uint32_t address) {
+    return uint64_t(uint32_t(std::hash<std::string>{}(HeldGunCode()))) << 32 | address;
+}
+void VrStockBakeStart(uint64_t key, std::vector<uint8_t> tex, uint32_t pitch, uint32_t tw, uint32_t th) {
     if (g_bakes.count(key)) return;
     auto job = std::make_shared<StockBakeJob>();
     g_bakes[key] = job;
@@ -3042,7 +3123,7 @@ void VrStockBakeStart(uint32_t key, std::vector<uint8_t> tex, uint32_t pitch, ui
         job->state = ok ? 1 : -1;
     }).detach();
 }
-int VrStockBakeTake(uint32_t key, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h) {
+int VrStockBakeTake(uint64_t key, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h) {
     auto it = g_bakes.find(key);
     if (it == g_bakes.end()) return -1;
     int st = it->second->state;
@@ -3336,28 +3417,104 @@ bool VrMirror(const uint8_t* vb, uint32_t stride, uint32_t vbytes, const void* i
     return false;
 }
 
-// render thread, the gun's draw drawn again for a dropped magazine (on its way down or on the floor), whatever the
-// gun's own is doing: every bone collapsed but the magazine's. false: no draw
-bool VrDropMag(float yaw, float pitch, const float* frame, float (*c)[4]) {
+// render thread, each gun draw: the held gun's parts noted (a new gun's measured shapes start again)
+void VrNoteHeldGun() {
     int bone, slide, bullets;
     float travel, mag_mid[3], mag_up[3], mag_top, mag_bottom;
     bool measure;
-    if (!VrGunParts(bone, slide, travel, mag_mid, mag_up, measure, mag_top, mag_bottom, bullets)) return false;
-    NoteGun(bone, slide, travel, mag_mid, mag_up, mag_top, mag_bottom, bullets);
-    Aff now;
-    if (!DropNow(VrMagOutSeconds(), now)) return false;
+    if (VrGunParts(bone, slide, travel, mag_mid, mag_up, measure, mag_top, mag_bottom, bullets))
+        NoteGun(bone, slide, travel, mag_mid, mag_up, mag_top, mag_bottom, bullets);
+}
+
+// render thread: a drop waiting to be copied from the held gun's draw (vulkan.cpp): its id and the bones its
+// triangles are on. One not copied within 3 s (its gun put away at once) goes
+bool VrDropToCapture(uint32_t& id, int* rows, int& nrows) {
+    const std::string code = HeldGunCode();
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = g_drops.begin(); it != g_drops.end();) {
+        if (!it->captured && now - it->at > std::chrono::seconds(3)) {
+            LOGR("vr reload: magazine %u never seen in its gun's draw: gone", it->id);
+            it = g_drops.erase(it);
+            continue;
+        }
+        if (!it->captured && it->code == code) {
+            id = it->id, nrows = it->nrows;
+            std::memcpy(rows, it->rows, sizeof(int) * size_t(it->nrows));
+            return true;
+        }
+        ++it;
+    }
+    return false;
+}
+void VrDropCaptured(uint32_t id, bool ok) {
+    for (auto it = g_drops.begin(); it != g_drops.end(); ++it)
+        if (it->id == id) {
+            if (ok) it->captured = true;
+            else g_drops.erase(it);
+            return;
+        }
+}
+
+// render thread: the drops to draw, by id (their copies vulkan.cpp keeps; ids it has that aren't listed it frees).
+// A drop goes when every player is kDropGone from where it lies (the partner's feet when one's in this level), or
+// when the level's play starts again
+int VrDropsLive(uint32_t* ids, int max) {
+    static double last_t = -1;
+    const double lt = weapons::LevelSeconds();
+    if (lt < last_t && !g_drops.empty()) {
+        LOGR("vr reload: a new level's play: %zu dropped magazines gone", g_drops.size());
+        g_drops.clear();
+    }
+    last_t = lt;
+    float eye[3], partner[3];
+    bool have_eye, have_partner;
+    {
+        std::lock_guard lock(g_cam_lock);
+        have_eye = g_cam.ok;
+        if (have_eye) std::memcpy(eye, g_cam.rows[3], 12);
+    }
+    {
+        std::lock_guard lock(g_partner_lock);
+        have_partner = g_partner_ok;
+        if (have_partner) std::memcpy(partner, g_partner_feet, 12);
+    }
+    auto far = [](const float* a, const float* b) {
+        const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+        return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= kDropGone * kDropGone;
+    };
+    int n = 0;
+    for (auto it = g_drops.begin(); it != g_drops.end();) {
+        if (have_eye && far(eye, it->rest) && (!have_partner || far(partner, it->rest))) {
+            LOGR("vr reload: magazine %u (%s): every player %.0f m off, gone", it->id, it->code.c_str(), kDropGone);
+            it = g_drops.erase(it);
+            continue;
+        }
+        if (it->captured && n < max) ids[n++] = it->id;
+        ++it;
+    }
+    return n;
+}
+
+// render thread: a drop's bone matrices in a gun draw's constants (every bone row on it: only its own triangles are
+// drawn), against this draw's gun pose
+bool VrDropBones(uint32_t id, float yaw, float pitch, const float* frame, float (*c)[4]) {
+    const Drop* d = nullptr;
+    for (const Drop& x : g_drops)
+        if (x.id == id) d = &x;
+    if (!d) return false;
+    CamSnap cam;
+    {
+        std::lock_guard lock(g_cam_lock);
+        cam = g_cam;
+    }
     float kr[9], kp[3];
-    if (!VrGunPose(yaw, pitch, frame, 1, kr, kp)) return false;
+    if (!cam.ok || !VrGunPose(yaw, pitch, frame, 1, kr, kp)) return false;
     float krs[9];
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++) krs[i * 3 + j] = kr[i * 3 + j] * (j == 1 ? 1.0f : -1.0f);  // K · S
     Aff Dinv = Inverse(FromRotPos(krs, kp));
-    Aff b = Compose(Dinv, now);
-    Aff point{};
-    for (int i = 0; i < 3; i++) point.m[i * 4 + 3] = Bone(c, bone).m[i * 4 + 3];
-    const bool revolver = VrRevolver();  // the speed loader's six rounds go with it
-    for (int k = 0; k + 2 < 132; k += 3)
-        SetBone(c, k, k == bone || k == bullets || (revolver && k >= 12 && k <= 27) ? b : point);
+    Aff b = Compose(Dinv, Compose(Inverse(CamToWorld(cam)), DropWorld(*d)));
+    for (int k = 0; k + 2 < 132; k += 3) SetBone(c, k, b);
     return true;
 }
 
@@ -3442,22 +3599,27 @@ void LeftHold(const Frame& f) {
         // (4 in) toward the player (user: "the whole grip point"; the last try went the wrong way, to 10-28 ahead)
         const std::string held = HeldGunCode();
         const bool m16 = held == "M16" || held == "M45";
-        const float longer = back < 0 ? kAkGrabLonger : m16 ? 0.10f : 0, shorter = m16 ? -0.08f : 0;
+        // the M249's from its point to 5 cm (2 in) back toward the trigger (user 2026-12-02)
+        const bool m249 = held == "HVY" || held == "HV5";
+        const float longer = back < 0 ? kAkGrabLonger : m16 ? 0.10f : m249 ? 0.05f : 0, shorter = m16 ? -0.08f : 0;
         float along = std::clamp(gv[0] * rot[2] + gv[1] * rot[5] + gv[2] * rot[8], shorter, longer);
         for (int i = 0; i < 3; i++) d2 += (gv[i] - rot[i * 3 + 2] * along) * (gv[i] - rot[i * 3 + 2] * along);
         // the hand from the grab point in the gun's axes (cm: x side, y up, z along the barrel), for each press
         for (int k = 0; k < 3; k++) g_grab_off[k] = 100 * (rot[k] * gv[0] + rot[3 + k] * gv[1] + rot[6 + k] * gv[2]);
         g_fore_ok = true;
-        near = d2 < kReach * kReach;
-        g_left_fore.store(std::sqrt(d2), std::memory_order_relaxed);
+        // (a shotgun's: at its pump too, wherever the game's palm has gone, user 2026-12-02)
+        const bool at_pump = VrNearPump();
+        near = d2 < kReach * kReach || at_pump;
+        g_left_fore.store(at_pump ? 0.0f : std::sqrt(d2), std::memory_order_relaxed);
         float g = hand[0].grip;
         bool press = g > 0.6f && !was;
         was = g > 0.6f;
         // every grip press near the gun, for the next miss: how far from the fore-grip's stretch
         if (press && d2 < 0.3f * 0.3f)
             LOGR("vr gun: off hand grip %.1f cm from the fore-grip (side %.1f up %.1f along %.1f; reach %.0f), on %d, "
-                 "mag %d, slide %d, racking %d", std::sqrt(d2) * 100, g_grab_off[0], g_grab_off[1], g_grab_off[2],
-                 kReach * 100, int(on), int(VrMagInHand()), int(VrSlideHeld()), int(VrRacking()));
+                 "mag %d, slide %d, racking %d, at the pump %d", std::sqrt(d2) * 100, g_grab_off[0], g_grab_off[1],
+                 g_grab_off[2], kReach * 100, int(on), int(VrMagInHand()), int(VrSlideHeld()), int(VrRacking()),
+                 int(at_pump));
         // a grip still held from a magazine seated or a handle let go of takes the fore-grip as the hand gets there
         // (user 2026-11-26: after a load the off hand couldn't grip; it took a fresh press)
         static bool carry = false;
@@ -3852,7 +4014,21 @@ bool ScopeFrame(float* A, float* eyepiece) {
         std::memcpy(p, g_scope_p, sizeof(p));
     }
     const ScopeFit& f = Fit();
-    for (int i = 0; i < 3; i++) eyepiece[i] = p[i] + A[i * 3] * f.side + A[i * 3 + 1] * f.up + A[i * 3 + 2] * f.back;
+    float fit[3] = {f.side, f.up, f.back}, turn[9];
+    bool drawn;
+    {
+        std::lock_guard lock(g_scope_lock);
+        drawn = NowMs() - g_scope_fit_ms <= 250;
+        if (drawn) std::memcpy(fit, g_scope_fit, sizeof(fit)), std::memcpy(turn, g_scope_turn, sizeof(turn));
+    }
+    for (int i = 0; i < 3; i++) eyepiece[i] = p[i] + A[i * 3] * fit[0] + A[i * 3 + 1] * fit[1] + A[i * 3 + 2] * fit[2];
+    if (drawn) {
+        // the scope looks down the gun as drawn: A · turn
+        float B[9];
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++) B[i * 3 + j] = A[i * 3] * turn[j] + A[i * 3 + 1] * turn[3 + j] + A[i * 3 + 2] * turn[6 + j];
+        std::memcpy(A, B, sizeof(B));
+    }
     return true;
 }
 
@@ -3910,6 +4086,14 @@ std::atomic<float> g_ret_range{20.0f};
 // through, 0, &result; al set on a hit, the point first in the result, as 0xB7489 reads it). The reticle then sits
 // on the wall or floor the shot would hit, at its depth in both eyes (user: the reticle at what the barrel hits)
 void VrReticleTick(X86Context& ctx) {
+    {
+        // the partner's feet for the dropped magazines (VrDropsLive): coop's state is read here, on its thread
+        float f[3];
+        const bool ok = coop::PartnerFeet(f);
+        std::lock_guard lock(g_partner_lock);
+        g_partner_ok = ok;
+        if (ok) std::memcpy(g_partner_feet, f, 12);
+    }
     if (!Opt().vr_reticle) return;
     float A[9], p[3];
     {
@@ -4115,4 +4299,104 @@ bool VrScopeLens(int eye, float* lens) {
     lens[6] = std::cos(roll), lens[7] = std::sin(roll);
     return true;
 }
+// the scope's glass on the gun as drawn (user 2026-12-02: it wandered around the scope). The eyepiece's point on the
+// worked root's mesh is taken once the gun has settled (its root held at rest), from the fitted spot by the grip;
+// then each draw carries it, and the drawn gun's turn, from the posed root (K and the bone) into the gun hand's frame
+namespace {
+// a 3x4 affine's inverse, its 3x3 not only a rotation (the bones may scale)
+bool InverseAny(const Aff& a, Aff& o) {
+    const float* m = a.m;
+    float c0 = m[5] * m[10] - m[6] * m[9], c1 = m[6] * m[8] - m[4] * m[10], c2 = m[4] * m[9] - m[5] * m[8];
+    float det = m[0] * c0 + m[1] * c1 + m[2] * c2;
+    if (std::fabs(det) < 1e-12f) return false;
+    float d = 1 / det;
+    float R[9] = {c0 * d, (m[2] * m[9] - m[1] * m[10]) * d, (m[1] * m[6] - m[2] * m[5]) * d,
+                  c1 * d, (m[0] * m[10] - m[2] * m[8]) * d, (m[2] * m[4] - m[0] * m[6]) * d,
+                  c2 * d, (m[1] * m[8] - m[0] * m[9]) * d, (m[0] * m[5] - m[1] * m[4]) * d};
+    float t[3];
+    for (int i = 0; i < 3; i++) t[i] = -(R[i * 3] * m[3] + R[i * 3 + 1] * m[7] + R[i * 3 + 2] * m[11]);
+    o = FromRotPos(R, t);
+    return true;
+}
+void ScopeFromDraw(float yaw, float pitch, const float* frame, const float (*c)[4]) {
+    const std::string code = HeldGunCode();
+    int root, slide;
+    if (!WorkedGun(code, root, slide)) return;
+    bool settled;
+    {
+        std::lock_guard lock(g_root_lock);
+        settled = g_root_rest.ok && g_root_rest.code == code;
+    }
+    float kr[9], kp[3], AC[9], hc[3];
+    if (!VrGunPose(yaw, pitch, frame, 1, kr, kp) || !HandInCamera(yaw, pitch, 1, AC, hc)) return;
+    float krs[9];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) krs[i * 3 + j] = kr[i * 3 + j] * (j == 1 ? 1.0f : -1.0f);  // K · S
+    const Aff D = Compose(FromRotPos(krs, kp), Bone(c, root));  // the root's mesh to the camera's frame (metres)
+    // Q: the drawn gun's axes in the hand's (ACᵀ · D's 3x3)
+    float Q[9];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            Q[i * 3 + j] = AC[0 * 3 + i] * D.m[0 * 4 + j] + AC[1 * 3 + i] * D.m[1 * 4 + j] + AC[2 * 3 + i] * D.m[2 * 4 + j];
+    struct Cal {
+        float mesh[3];
+        Aff q0inv;
+    };
+    static std::map<std::string, Cal> cal;
+    auto it = cal.find(code);
+    if (it == cal.end()) {
+        if (!settled) return;
+        Aff inv;
+        float qa[9] = {};
+        Aff q0 = FromRotPos(Q, qa);
+        Aff q0inv;
+        if (!InverseAny(D, inv) || !InverseAny(q0, q0inv)) return;
+        const ScopeFit& f = Fit();
+        float e[3], m[3];
+        for (int i = 0; i < 3; i++) e[i] = hc[i] + AC[i * 3] * f.side + AC[i * 3 + 1] * f.up + AC[i * 3 + 2] * f.back;
+        Apply(inv, e, m);
+        it = cal.emplace(code, Cal{{m[0], m[1], m[2]}, q0inv}).first;
+        LOGR("vr gun: %s scope glass put on the drawn gun (root %d's mesh %.4f %.4f %.4f)", code.c_str(), root, m[0],
+             m[1], m[2]);
+    }
+    float e[3], fit[3], turn[9];
+    Apply(D, it->second.mesh, e);
+    for (int i = 0; i < 3; i++) {
+        float d[3] = {e[0] - hc[0], e[1] - hc[1], e[2] - hc[2]};
+        fit[i] = AC[0 * 3 + i] * d[0] + AC[1 * 3 + i] * d[1] + AC[2 * 3 + i] * d[2];
+    }
+    // the turn since it settled: Q · Q0⁻¹, its scale taken out column by column
+    const float* qi = it->second.q0inv.m;
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) turn[i * 3 + j] = Q[i * 3] * qi[j] + Q[i * 3 + 1] * qi[4 + j] + Q[i * 3 + 2] * qi[8 + j];
+    for (int j = 0; j < 3; j++) {
+        float l = std::sqrt(turn[j] * turn[j] + turn[3 + j] * turn[3 + j] + turn[6 + j] * turn[6 + j]);
+        if (l > 1e-6f)
+            for (int i = 0; i < 3; i++) turn[i * 3 + j] /= l;
+    }
+    {
+        std::lock_guard lock(g_scope_lock);
+        std::memcpy(g_scope_fit, fit, sizeof(fit));
+        std::memcpy(g_scope_turn, turn, sizeof(turn));
+        g_scope_fit_ms = NowMs();
+    }
+    static int64_t logged = 0;
+    if (NowMs() - logged > 3000) {
+        logged = NowMs();
+        const ScopeFit& f = Fit();
+        float dx = fit[0] - f.side, dy = fit[1] - f.up, dz = fit[2] - f.back;
+        float ang = std::acos(std::clamp((turn[0] + turn[4] + turn[8] - 1) / 2, -1.0f, 1.0f)) * 57.3f;
+        LOGR("vr gun: %s scope glass off the fitted spot %.1f %.1f %.1f mm (right up back), turned %.2f deg", code.c_str(),
+             dx * 1000, dy * 1000, dz * 1000, ang);
+    }
+}
+}  // namespace
+
+bool VrPoseGun(float yaw, float pitch, const float* frame, float (*c)[4], const uint8_t* vb, uint32_t stride,
+               uint32_t vbytes, const void* indices, bool index16, uint32_t count, int32_t base) {
+    bool ok = PoseGunInner(yaw, pitch, frame, c, vb, stride, vbytes, indices, index16, count, base);
+    if (ok && g_scoped.load(std::memory_order_relaxed) && !VrGunAway()) ScopeFromDraw(yaw, pitch, frame, c);
+    return ok;
+}
+
 }  // namespace game

@@ -1062,6 +1062,18 @@ void SetSuppressorHeld(bool on) {
     if (w) W32(w + kWeaponSuppressed, on ? 1 : 0);
 }
 
+// this level's play: seconds since its weapon manager was first seen (each load makes a new one; a pause keeps it),
+// -1 before any; game thread
+uint32_t g_level_manager = 0;
+double g_level_since = 0;
+double LevelSeconds() { return g_level_manager ? Seconds() - g_level_since : -1; }
+// the level in play (world +0x5AEC: Levels\Level_%02u), and mission m's (0..7: the table at 0x288648, difficulty.cpp)
+int LevelId() {
+    uint32_t w = R32(kWorld);
+    return w ? G<int8_t>(w + 0x5AEC) : -1;
+}
+int MissionLevel(int m) { return G<int8_t>(0x288648 + uint32_t(m)); }
+
 std::string HeldCode() {
     Level l;
     if (!ReadLevel(l)) return {};
@@ -1235,6 +1247,13 @@ void WeaponsTick(X86Context& ctx) {
         }
     }
     DevInvReq();
+    {
+        Level ll;
+        if (ReadLevel(ll) && ll.manager != weapons::g_level_manager) {
+            weapons::g_level_manager = ll.manager, weapons::g_level_since = Seconds();
+            LOGR("weapons: a level's play began (level %d)", weapons::LevelId());
+        }
+    }
     game::VrSilencerTick();
     {
         // the held gun's animation requests as they change, with its code (finding the cocking a pickup plays)
