@@ -3,6 +3,10 @@ package com.slimybirch.blackquest.ondevice;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.content.pm.PackageInstaller;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -21,6 +25,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.slimybirch.blackquest.BlackActivity;
+import com.slimybirch.blackquest.UpdateChecker;
 
 import java.io.File;
 import java.io.IOException;
@@ -29,20 +34,23 @@ import java.nio.charset.StandardCharsets;
 
 // the launcher of the on-device build: the game built here on first launch and after an update (the compile takes
 // a few minutes), the hd pack converted when asked, then BlackActivity started. Once built it starts the game after
-// a short countdown, which a tap stops to rebuild or convert textures.
+// a 15 s countdown, shown big at the top and on Play, which a tap stops to rebuild, convert textures or update. a newer
+// release on GitHub shows an Update button (Updater: its apk downloaded and installed over this one).
 // adb: am start -n com.slimybirch.blackquest/.ondevice.BuildActivity -e run clean|resume [--ei jobs N] [-e hd 1]
 // (-e hd 1 alone converts the textures); --ez stay true stays on this screen
 public class BuildActivity extends Activity {
-    private TextView access, game, hd, status, logView;
+    private TextView timer, updateText, access, game, hd, status, logView;
     private ProgressBar progress;
     private ScrollView scroll;
     private CheckBox withHd;
-    private Button play;
+    private Button play, update;
+    private UpdateChecker.Release release;  // the newer release with an apk, or null
     private final Handler handler = new Handler(Looper.getMainLooper());
     private String lastTail = "";
     private boolean autoStarted;   // the first build was started by itself this time
     private boolean startedHere;   // a game build started from this screen: play when it's done
     private boolean wasRunning;
+    private static final int COUNTDOWN = 15;
     private int countdown = -1;    // seconds to the game starting by itself, -1 none
     private int jobs;
 
@@ -65,6 +73,14 @@ public class BuildActivity extends Activity {
                 + "starts. HD textures: copy the HD Reimagined pack's folder into /storage/emulated/0/Black (now or "
                 + "any time later) and convert it here, then turn it on in VR SETTINGS > TEXTURES > HD PACK.");
         root.addView(about);
+        timer = new TextView(this);
+        timer.setTextSize(26);
+        timer.setVisibility(View.GONE);
+        root.addView(timer);
+        updateText = new TextView(this);
+        updateText.setTextSize(15);
+        updateText.setVisibility(View.GONE);
+        root.addView(updateText);
 
         access = new TextView(this);
         game = new TextView(this);
@@ -78,6 +94,9 @@ public class BuildActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         play = button("Play", v -> startGame());
         row.addView(play);
+        update = button("Update", v -> startUpdate());
+        update.setVisibility(View.GONE);
+        row.addView(update);
         row.addView(button("Build the game", v -> startBuild(false, withHd.isChecked())));
         row.addView(button("Rebuild from scratch", v -> startBuild(true, false)));
         row.addView(button("Convert HD textures", v -> startHd()));
@@ -111,9 +130,59 @@ public class BuildActivity extends Activity {
         scroll.addView(logView);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
-        // any touch on the screen stops the countdown to the game
-        root.setOnClickListener(v -> countdown = -1);
         handleIntent(getIntent(), true);
+        registerInstallReceiver();
+        // asked every launch: the button shows only when github has a newer release with an apk
+        UpdateChecker.check(this, true, (r, failed) -> {
+            if (r == null || r.apk == null) return;
+            release = r;
+            update.setText("Update to " + r.tag);
+            update.setVisibility(View.VISIBLE);
+            updateText.setText(r.name + " is out (you have " + UpdateChecker.installedVersion(this) + ")"
+                    + (r.changes.isEmpty() ? "" : ":\n" + r.changes)
+                    + "\nUpdate downloads it and installs it over this one; the game is then built again (a few minutes), "
+                    + "your settings, saves and HD textures stay.");
+            updateText.setVisibility(View.VISIBLE);
+        });
+    }
+
+    private final BroadcastReceiver installStatus = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirm != null) startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            }
+            // on success android stops this app to replace it, so this is mostly a failure's message
+            Updater.finished(st == PackageInstaller.STATUS_SUCCESS ? "Updated."
+                    : "Update not installed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+        }
+    };
+
+    private void registerInstallReceiver() {
+        IntentFilter f = new IntentFilter(Updater.ACTION);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(installStatus, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(installStatus, f);
+    }
+
+    @Override
+    protected void onDestroy() {
+        unregisterReceiver(installStatus);
+        super.onDestroy();
+    }
+
+    private void startUpdate() {
+        if (release == null || BuildService.running || Updater.busy) return;
+        // android asks once whether this app may install apps; the player comes back and presses Update again
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            Updater.status = "Allow BlackQuest to install apps on the next screen, then come back and press Update again.";
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        Job.stopRequested = false;
+        Updater.start(this, release.apk, release.tag);
     }
 
     @Override
@@ -130,7 +199,14 @@ public class BuildActivity extends Activity {
         if (run != null) startBuild(run.equals("clean"), i.getStringExtra("hd") != null);
         else if (hdOnly) startHd();
         else if (first && GameBuilder.ready(this) && !BuildService.running && !i.getBooleanExtra("stay", false))
-            countdown = 4;
+            countdown = COUNTDOWN;
+    }
+
+    // any touch on the screen stops the countdown to the game, the log and texts too, which keep their own clicks
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) countdown = -1;
+        return super.dispatchTouchEvent(e);
     }
 
     private Button button(String text, View.OnClickListener l) {
@@ -149,7 +225,7 @@ public class BuildActivity extends Activity {
     }
 
     private void startBuild(boolean clean, boolean alsoHd) {
-        if (BuildService.running) return;
+        if (BuildService.running || Updater.busy) return;
         Job.status = "Starting the build...";
         startedHere = true;
         startForegroundService(new Intent(this, BuildService.class)
@@ -161,7 +237,7 @@ public class BuildActivity extends Activity {
     }
 
     private void startHd() {
-        if (BuildService.running) return;
+        if (BuildService.running || Updater.busy) return;
         Job.status = "Starting the HD conversion...";
         startedHere = false;
         startForegroundService(new Intent(this, BuildService.class).putExtra(BuildService.EXTRA_HD, true));
@@ -186,27 +262,34 @@ public class BuildActivity extends Activity {
             game.setText("Game: " + (ready ? "built" : built ? "this app was updated, the game needs building again"
                     : "not built yet"));
             if (ticks % 10 == 0) hd.setText(hdText());
-            play.setEnabled(ready && !running);
+            boolean updating = Updater.busy;
+            play.setEnabled(ready && !running && !updating);
+            update.setEnabled(!running && !updating);
             // first launch (or after an update): the build starts by itself once the files can be read
             if (!ready && !running && !autoStarted && Places.hasAccess()) {
                 autoStarted = true;
                 startBuild(false, withHd.isChecked());
                 running = true;
             }
-            if (wasRunning && !running && startedHere && BuildService.gameOk && ready) countdown = 4;
+            if (wasRunning && !running && startedHere && BuildService.gameOk && ready) countdown = COUNTDOWN;
             wasRunning = running;
             if (countdown >= 0 && ticks % 2 == 0) {
                 if (countdown == 0) {
                     startGame();
                     return;
                 }
-                status.setText("Starting the game in " + countdown + " s (tap anywhere to stay here)");
+                timer.setText("Starting the game in " + countdown + " s - tap anywhere to stay here");
+                timer.setVisibility(View.VISIBLE);
+                play.setText("Play (" + countdown + ")");
                 countdown--;
             } else if (countdown < 0) {
-                status.setText(Job.status.isEmpty() ? (ready ? "Ready." : "") : Job.status);
+                timer.setVisibility(View.GONE);
+                play.setText("Play");
             }
-            progress.setMax(Math.max(1, Job.progressTotal));
-            progress.setProgress(Job.progressDone);
+            if (updating || !Updater.status.isEmpty() && !running) status.setText(Updater.status);
+            else status.setText(Job.status.isEmpty() ? (ready ? "Ready." : "") : Job.status);
+            progress.setMax(Math.max(1, updating ? Updater.total : Job.progressTotal));
+            progress.setProgress(updating ? Updater.done : Job.progressDone);
             String t = Job.tailText();
             if (!t.equals(lastTail)) {
                 lastTail = t;

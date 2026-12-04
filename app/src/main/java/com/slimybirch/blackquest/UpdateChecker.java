@@ -21,7 +21,7 @@ import org.json.JSONObject;
 // Asks GitHub for the newest BlackQuest release, off the main thread: at each launch, handing it over when it is
 // newer than the one installed and the player has not skipped it, and from the options menu, where the answer is
 // given whatever it is.
-final class UpdateChecker {
+public final class UpdateChecker {
     static final String REPO = "Slimybirch/BlackQuest";
     private static final String LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String TAG = "BlackUpdate";
@@ -31,12 +31,12 @@ final class UpdateChecker {
     private static final String SKIPPED = "skipped_tag";
     private static final String STARTUP = "check_at_startup";
 
-    static final class Release {
-        String tag;      // v1.2.3
-        String name;     // BlackQuest v1.2.3
-        String page;     // the release on GitHub
-        String apk;      // the APK's download, or null
-        String changes;  // the "What's Changed" list as plain text, or ""
+    public static final class Release {
+        public String tag;      // v1.2.3
+        public String name;     // BlackQuest v1.2.3
+        public String page;     // the release on GitHub
+        public String apk;      // the APK's download, or null
+        public String changes;  // the "What's Changed" list as plain text, or ""
         boolean full;    // "Rebuild: full" in its notes: the PC recompiles the game (30-90 minutes)
         boolean hdRedo;  // "HD textures: redo": the Builder converts and copies them again
 
@@ -47,7 +47,7 @@ final class UpdateChecker {
         }
     }
 
-    interface Listener {
+    public interface Listener {
         // the newer release or null; failed when GitHub could not be asked
         void onResult(Release newer, boolean failed);
     }
@@ -55,7 +55,7 @@ final class UpdateChecker {
     private UpdateChecker() {}
 
     // manual: asked from the menu, a skipped release counts too; the listener runs on the main thread
-    static void check(Context context, boolean manual, Listener listener) {
+    public static void check(Context context, boolean manual, Listener listener) {
         Context app = context.getApplicationContext();
         SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String installed = installedVersion(app);
@@ -118,7 +118,7 @@ final class UpdateChecker {
         }
     }
 
-    static String installedVersion(Context app) {
+    public static String installedVersion(Context app) {
         try {
             return app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException e) {

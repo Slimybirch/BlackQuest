@@ -1,0 +1,1 @@
+- Headset build: the launcher's countdown to the game is 15 s and shown big; an Update button appears when a newer release is out, and downloads and installs it on the headset
