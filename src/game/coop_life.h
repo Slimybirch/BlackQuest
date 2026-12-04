@@ -15,7 +15,7 @@ bool Held();       // the same, as last seen by the game thread: for other threa
 std::string HeldStatus();  // the HUD's line while held: the partner watched (any thread)
 int Watching();            // the partner whose view this copy shows while down, -1 none
 void WatchNext();          // the next living partner's (any thread)
-void WatchAhead(float metres);  // the camera ahead of the watched eye (the test channel)
+void WatchBehind(float metres);  // the third person camera this far behind the watched eye (the test channel)
 void PadWatch(int port, uint16_t buttons);  // the pad thread: A pressed while down watches the next
 void Tick(X86Context& ctx);  // each frame: revive at the team's checkpoint
 bool Revive(X86Context& ctx, const char* why);

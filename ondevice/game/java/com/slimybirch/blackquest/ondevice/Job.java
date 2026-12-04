@@ -33,6 +33,7 @@ abstract class Job implements Runnable {
     static volatile boolean stopRequested;
     static volatile String status = "";
     static volatile int progressDone, progressTotal;
+    static volatile String unit = "";  // what the progress counts, for the readout ("files compiled")
     static volatile String logPath = "";
     private static final ArrayDeque<String> tail = new ArrayDeque<>();
 
@@ -68,6 +69,7 @@ abstract class Job implements Runnable {
     @Override
     public void run() {
         progressDone = progressTotal = 0;
+        unit = "";
         File logs = new File(ctx.getExternalFilesDir(null), "logs");
         logs.mkdirs();
         String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());

@@ -46,7 +46,10 @@ uint32_t g_down_objectives = 0;
 uint64_t g_down_at = 0;
 
 constexpr uint64_t kWatchAfterMs = 2500;  // the fall first, in the death camera
-float g_watch_ahead = 0.3f;               // the camera this far ahead of the partner's eye: clear of its body's head
+// third person (user 2026-12-04, was the partner's own view): the camera this far behind the watched partner's eye
+// and this far over it, level, looking the way it faces; brought in short of a wall between
+float g_watch_behind = 2.2f;
+constexpr float kWatchAbove = 0.6f, kWatchWallGap = 0.3f;
 constexpr float kWatchFollow = 0.35f;     // of the way to the partner's view each frame: its 30 a second smoothed
 constexpr uint32_t kPlayerView = 0xD0;    // right, up, forward, eye; 16 bytes each
 int g_watch = -1;
@@ -131,9 +134,27 @@ void StopWatching() {
     g_watch_set = false;
 }
 
-// down while a partner lives: this copy's camera on a living partner's view. Each frame, and after the death
-// controller's think (which moves the camera in the fall)
-void Watch() {
+// the game's line test (0x1DAFF0: eax &from, ecx &to; the world *0x2D45D4, flags, an entity it passes through, 0,
+// &result; al set on a hit, the point first in the result: vr_gun.cpp's reticle): where from-to first meets the level
+bool LineHit(X86Context& ctx, const float* from, const float* to, float* at) {
+    uint32_t world = R32(0x2D45D4);
+    if (!world) return false;
+    static const uint32_t buf = mem::AllocSystem(256, 16);
+    float* h = static_cast<float*>(HostPtr(buf));
+    std::memset(h, 0, 256);
+    std::memcpy(h, from, 12);
+    std::memcpy(h + 4, to, 12);
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+    ctx.eax = buf, ctx.ecx = buf + 16;
+    const bool hit = (kernel::CallGuest(ctx, 0x1DAFF0, {world, 1, 0, 0, buf + 32}) & 0xFF) != 0;
+    ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
+    if (hit) std::memcpy(at, h + 8, 12);
+    return hit;
+}
+
+// down while a partner lives: this copy's camera follows a living partner, from behind and over it (third person).
+// Each frame, and after the death controller's think (which moves the camera in the fall)
+void Watch(X86Context& ctx) {
     uint32_t p = Player();
     if (!p || !g_down || !HoldDeath() || NowMs() - g_down_at < kWatchAfterMs) {
         if (g_watch >= 0) StopWatching();
@@ -163,7 +184,29 @@ void Watch() {
         coop::PartnerScope scope(g_watch);
         if (!coop::PartnerView(view)) return;
     }
-    for (int k = 0; k < 3; k++) view[3][k] += view[2][k] * g_watch_ahead;
+    {
+        // third person: level, the way the partner faces (its view's forward along the ground), from behind and over
+        // its eye; a wall between brings the camera in to kWatchWallGap short of it
+        float f[3] = {view[2][0], 0, view[2][2]};
+        if (f[0] * f[0] + f[2] * f[2] < 1e-6f) f[0] = 0, f[2] = 1;
+        Normalize(f);
+        const float eye[3] = {view[3][0], view[3][1], view[3][2]};
+        // (from just behind its head, so the line doesn't start inside it)
+        const float from[3] = {eye[0] - f[0] * 0.3f, eye[1] + 0.1f, eye[2] - f[2] * 0.3f};
+        float cam[3] = {eye[0] - f[0] * g_watch_behind, eye[1] + kWatchAbove, eye[2] - f[2] * g_watch_behind}, hit[3];
+        if (LineHit(ctx, from, cam, hit)) {
+            float back[3] = {from[0] - hit[0], from[1] - hit[1], from[2] - hit[2]};
+            const float len = std::sqrt(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]);
+            const float gap = std::min(kWatchWallGap, len);
+            for (int k = 0; k < 3; k++) cam[k] = len > 1e-4f ? hit[k] + back[k] / len * gap : from[k];
+        }
+        // rows: right = up x forward, up the world's, forward level
+        const float up[3] = {0, 1, 0};
+        view[0][0] = up[1] * f[2] - up[2] * f[1], view[0][1] = up[2] * f[0] - up[0] * f[2], view[0][2] = up[0] * f[1] - up[1] * f[0];
+        std::memcpy(view[1], up, 12);
+        std::memcpy(view[2], f, 12);
+        std::memcpy(view[3], cam, 12);
+    }
     float dx = view[3][0] - g_watch_view[3][0], dy = view[3][1] - g_watch_view[3][1], dz = view[3][2] - g_watch_view[3][2];
     if (!g_watch_set || dx * dx + dy * dy + dz * dz > 9.0f) {  // a new partner, or a jump of 3 m: there at once
         std::memcpy(g_watch_view, view, sizeof view);
@@ -193,7 +236,7 @@ int Watching() { return g_watch_shown; }
 
 void WatchNext() { g_watch_step = 1; }
 
-void WatchAhead(float metres) { g_watch_ahead = metres; }
+void WatchBehind(float metres) { g_watch_behind = metres; }
 
 void PadWatch(int port, uint16_t buttons) {
     static uint16_t was[4];
@@ -306,7 +349,7 @@ void Tick(X86Context& ctx) {
         W32(game + 0x21098, 0);
         LOGR("coop: down: the world goes on (its death sequence stopped it)");
     }
-    Watch();
+    Watch(ctx);
 }
 
 }  // namespace coop::life
@@ -360,7 +403,7 @@ X86_FUNC(sub_001C6410) {
         W32(game + 0x21088, 0);
         G<uint8_t>(game + 0x210CB) = shown;
     }
-    if (player) Watch();  // its camera moved in the fall: the watched partner's view again
+    if (player) Watch(ctx);  // its camera moved in the fall: the watched partner's view again
 }
 
 // A camera's begin update (a render callback, 0x2C124: [esp+8] the camera; its frame +4, the frame's world matrix

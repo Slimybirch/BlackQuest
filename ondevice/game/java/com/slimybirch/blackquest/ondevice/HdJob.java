@@ -72,6 +72,7 @@ final class HdJob extends Job {
         List<String[]> pairs = HdConvert.readMap(lines);
         File dest = outDir(ctx);
         dest.mkdirs();
+        unit = "textures converted";
         progressTotal = pairs.size();
         progressDone = 0;
         AtomicInteger converted = new AtomicInteger(), skipped = new AtomicInteger(), missing = new AtomicInteger(),

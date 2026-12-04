@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.IntentFilter;
 import android.content.pm.PackageInstaller;
+import android.content.res.ColorStateList;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -30,6 +31,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 // the launcher of the on-device build: the game built here on first launch and after an update (the compile takes
 // a few minutes), the hd pack converted when asked, then BlackActivity started. Once built it starts the game after
@@ -38,7 +40,8 @@ import java.nio.charset.StandardCharsets;
 // adb: am start -n com.slimybirch.blackquest/.ondevice.BuildActivity -e run clean|resume [--ei jobs N] [-e hd 1]
 // (-e hd 1 alone converts the textures); --ez stay true stays on this screen
 public class BuildActivity extends Activity {
-    private TextView timer, updateText, access, game, hd, status, logView;
+    private TextView timer, updateText, access, game, hd, status, readout, logView;
+    private LinearLayout working;  // the status, its bar and the readout: shown while a build, conversion or update runs
     private ProgressBar progress;
     private ScrollView scroll;
     private CheckBox withHd;
@@ -48,7 +51,10 @@ public class BuildActivity extends Activity {
     private String lastTail = "";
     private boolean autoStarted;   // the first build was started by itself this time
     private boolean startedHere;   // a game build started from this screen: play when it's done
-    private boolean wasRunning;
+    private boolean wasRunning, wasActive;
+    // the readout's clock: since the work began, and the rate's window (its count of the total then)
+    private long workStartMs, rateStartMs;
+    private int rateDone, rateTotal;
     private boolean accessAsked;   // the access dialog was shown this run
     private AlertDialog accessDialog;
     private static final int COUNTDOWN = 15;
@@ -68,6 +74,23 @@ public class BuildActivity extends Activity {
         title.setText("BlackQuest");
         title.setTextSize(24);
         root.addView(title);
+        // what's running, at the top where it's always in view (user 2026-12-04: below the rest it was off the panel's
+        // bottom, no bar seen through a build or an update): the step, a thick bar and a light readout
+        working = new LinearLayout(this);
+        working.setOrientation(LinearLayout.VERTICAL);
+        status = new TextView(this);
+        status.setTextSize(18);
+        working.addView(status);
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setProgressTintList(ColorStateList.valueOf(0xFF4CAF50));
+        progress.setIndeterminateTintList(ColorStateList.valueOf(0xFF4CAF50));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(0x55FFFFFF));
+        working.addView(progress, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(24)));
+        readout = new TextView(this);
+        readout.setTextSize(14);
+        working.addView(readout);
+        working.setVisibility(View.GONE);
+        root.addView(working);
         TextView about = new TextView(this);
         about.setText("The game is built here on the headset from your own disc: put Black.iso (or default.xbe) in "
                 + "/storage/emulated/0/Black and allow file access. The first build takes a few minutes, then the game "
@@ -117,12 +140,6 @@ public class BuildActivity extends Activity {
         row2.addView(withHd);
         root.addView(row2);
 
-        status = new TextView(this);
-        status.setTextSize(18);
-        root.addView(status);
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        root.addView(progress, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(16)));
-
         scroll = new ScrollView(this);
         logView = new TextView(this);
         logView.setTypeface(Typeface.MONOSPACE);
@@ -157,7 +174,8 @@ public class BuildActivity extends Activity {
                 return;
             }
             // on success android stops this app to replace it, so this is mostly a failure's message
-            Updater.finished(st == PackageInstaller.STATUS_SUCCESS ? "Updated."
+            final boolean ok = st == PackageInstaller.STATUS_SUCCESS;
+            Updater.finished(c, ok, ok ? "Updated."
                     : "Update not installed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         }
     };
@@ -283,7 +301,11 @@ public class BuildActivity extends Activity {
                 startBuild(false, withHd.isChecked());
                 running = true;
             }
-            if (wasRunning && !running && startedHere && BuildService.gameOk && ready) countdown = COUNTDOWN;
+            // (a build after an update, UpdatedReceiver's, counts down too, however this screen was opened)
+            if (wasRunning && !running && (startedHere || UpdatedReceiver.playWhenBuilt) && BuildService.gameOk && ready) {
+                countdown = COUNTDOWN;
+                UpdatedReceiver.playWhenBuilt = false;
+            }
             wasRunning = running;
             if (countdown >= 0 && ticks % 2 == 0) {
                 if (countdown == 0) {
@@ -300,8 +322,7 @@ public class BuildActivity extends Activity {
             }
             if (updating || !Updater.status.isEmpty() && !running) status.setText(Updater.status);
             else status.setText(Job.status.isEmpty() ? (ready ? "Ready." : "") : Job.status);
-            progress.setMax(Math.max(1, updating ? Updater.total : Job.progressTotal));
-            progress.setProgress(updating ? Updater.done : Job.progressDone);
+            showWork(running, updating);
             String t = Job.tailText();
             if (!t.equals(lastTail)) {
                 lastTail = t;
@@ -312,6 +333,48 @@ public class BuildActivity extends Activity {
             handler.postDelayed(this, 500);
         }
     };
+
+    // the bar and its readout while something runs: the count of its total (files compiled, textures converted, MB
+    // downloaded), the time so far and, once a few are done, about how long is left at the rate since it began; a
+    // step with no count (unpacking, recompiling, linking, installing) runs the bar back and forth
+    private void showWork(boolean running, boolean updating) {
+        boolean active = running || updating;
+        long now = System.currentTimeMillis();
+        if (active && !wasActive) workStartMs = now;
+        if (!active) rateStartMs = 0;
+        wasActive = active;
+        working.setVisibility(active || status.getText().length() > 0 ? View.VISIBLE : View.GONE);
+        progress.setVisibility(active ? View.VISIBLE : View.GONE);
+        readout.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (!active) return;
+        int done = updating ? Updater.done : Job.progressDone, total = updating ? Updater.total : Job.progressTotal;
+        String so_far = clock(now - workStartMs) + " so far";
+        if (total <= 0) {
+            progress.setIndeterminate(true);
+            readout.setText(so_far);
+            rateStartMs = 0;
+            return;
+        }
+        progress.setIndeterminate(false);
+        progress.setMax(total);
+        progress.setProgress(Math.min(done, total));
+        if (rateStartMs == 0 || total != rateTotal || done < rateDone) {
+            rateStartMs = now;
+            rateDone = done;
+            rateTotal = total;
+        }
+        String left = "";
+        if (done > rateDone && now - rateStartMs > 3000)
+            left = ", about " + clock((now - rateStartMs) * (total - done) / (done - rateDone)) + " left";
+        String count = updating ? String.format(Locale.US, "%.1f of %.1f MB", done / 1024f, total / 1024f)
+                : done + " of " + total + (Job.unit.isEmpty() ? "" : " " + Job.unit);
+        readout.setText(count + ", " + so_far + left);
+    }
+
+    private static String clock(long ms) {
+        long s = Math.max(0, ms / 1000);
+        return String.format(Locale.US, "%d:%02d", s / 60, s % 60);
+    }
 
     private String hdText() {
         File pack = Places.hasAccess() ? HdJob.findPack(this) : null;

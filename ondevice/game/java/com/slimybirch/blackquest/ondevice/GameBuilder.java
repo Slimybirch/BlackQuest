@@ -375,6 +375,7 @@ final class GameBuilder extends Job {
             if (!(o.exists() && o.lastModified() >= s.lastModified())) todo.add(s);
         }
         int jobs = pickJobs();
+        unit = "files compiled";
         progressTotal = sources.size();
         progressDone = sources.size() - todo.size();
         say(String.format(Locale.US, "compile: %d sources, %d already built, %d jobs", sources.size(),

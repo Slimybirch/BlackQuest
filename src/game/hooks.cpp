@@ -40,6 +40,7 @@ void VrGunFrame(X86Context& ctx);  // vr_gun.cpp
 bool VrGunInHand();
 bool VrGunAway();
 bool VrGunMap(float* m, bool axes);
+void VrFireMode(int mode);  // vr_gun.cpp: the held gun's fire mode, for its shots' scatter
 void EspCamera();  // esp.cpp
 }
 
@@ -494,6 +495,7 @@ X86_FUNC(sub_001EEFD0) {
         mode_held = held;
         const uint32_t am = R32(weapon + kWeaponAmmo);
         const uint8_t m = am >= 0x80000000u && am < 0x84000000u ? G<uint8_t>(am + 0x20) : 0;
+        game::VrFireMode(m <= 2 ? m : 0);
         const std::string code = weapons::HeldCode();
         const bool own_rules = code == "SHG" || code == "SH5" || code == "RM1" || code == "RM5" || code == "RPG" ||
                                code == "GRL" || code == "BNS";

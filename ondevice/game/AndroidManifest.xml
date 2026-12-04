@@ -94,5 +94,14 @@
             android:name=".ondevice.BuildService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- after the launcher's update is in (this app replaced): the game built again and started (UpdatedReceiver) -->
+        <receiver
+            android:name=".ondevice.UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

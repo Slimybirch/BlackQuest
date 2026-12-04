@@ -1663,11 +1663,18 @@ X86_FUNC(sub_001DDA70) {
 
 namespace game { void VrLauncherKick(bool rocket); }  // vr_gun.cpp: the launcher's buzz
 namespace game { bool VrLauncherAim(uint32_t& matrix, uint32_t& vel); }  // vr_gun.cpp: the rocket out of the tube
+// vr_gun.cpp: the launched grenade out of the barrel in the hand
+namespace game { bool VrGrenadeAim(X86Context& ctx, uint32_t& matrix, uint32_t& vel); }
 
 // A grenade made, edi the maker; &matrix, &velocity, side (ret 0xC): the player's (side 3) go to the partner
 X86_EXTERN_FUNC(__imp__sub_001DCE60);
 X86_FUNC(sub_001DCE60) {
     PROBE("grenade made: side %u from %08X", R32(ctx.esp + 0xC), R32(ctx.esp));
+    if (R32(ctx.esp + 0xC) == kPlayerSide && !g_applying && xr::Active()) {
+        // from the barrel in the hand (sent to a co-op partner as fired)
+        uint32_t m = R32(ctx.esp + 4), v = R32(ctx.esp + 8);
+        if (game::VrGrenadeAim(ctx, m, v)) W32(ctx.esp + 4, m), W32(ctx.esp + 8, v);
+    }
     bool mine = R32(ctx.esp + 0xC) == kPlayerSide && SendsProjectiles();
     uint32_t matrix = R32(ctx.esp + 4), vel = R32(ctx.esp + 8);
     if (mine) SendProjectile(0, kPlayerSide, matrix, vel, 0, 0);

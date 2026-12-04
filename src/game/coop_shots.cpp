@@ -548,9 +548,12 @@ X86_FUNC(sub_001DBD50) {
 // A player's bullet: ecx its origin, edx [kArmoury]; stack: the gun, the direction, range, speed, flags (ret 0x14).
 // Its one call is 0x1DC0D1, inside 0x1DBD50's player branch. A bullet the full pool did not take is not sent.
 X86_EXTERN_FUNC(__imp__sub_001DB7B0);
-void VrFireShot(X86Context& ctx, uint8_t* base);  // blackquest, vr_gun.cpp: the shot down the hand's aim, then the game's
+void VrAimShot(X86Context& ctx);  // blackquest, vr_gun.cpp: in vr, the shot from the muzzle in the hand, down its aim
 X86_FUNC(sub_001DB7B0) {
     bool take = g_open && !g_replaying && g_event.count < kMaxPellets;
+    // aimed first, then taken: the partner fires it as it left the gun in the hand (blackquest, user 2026-12-04: taken
+    // before the aim, a vr player's shots went to the partner along its head's view and missed there)
+    VrAimShot(ctx);
     Pellet p;
     float range = 0, speed = 0;
     uint8_t flags = 0;
@@ -561,7 +564,7 @@ X86_FUNC(sub_001DB7B0) {
         speed = G<float>(ctx.esp + 0x10);
         flags = G<uint8_t>(ctx.esp + 0x14);
     }
-    VrFireShot(ctx, base);
+    __imp__sub_001DB7B0(ctx, base);
     if (!take || !(ctx.eax & 0xFF)) return;
     if (!g_event.count) {
         g_event.range = range;

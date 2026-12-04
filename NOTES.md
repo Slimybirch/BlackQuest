@@ -3022,3 +3022,57 @@ the gun hand 0.06.
 - the host kit (out/ondevice/hostkit) is copied in blackquest_deps' POST_BUILD, but that stub never changed, so it
   never relinked: host code changes after the first kit didn't reach the apk (v0.5.0-0.5.2 changed only java, so they
   were right). LINK_DEPENDS on the three archives makes it relink (CMakeLists.txt). check: llvm-nm on the kit.
+
+## 2026-12-04: aim, spread, grips, stocks, scope, M203 grenade, co-op death camera and partner shots (installed, not run)
+
+- Reticle off the shots (user): the reticle ran down the hand's -z from 6 cm over the controller's grip; the shot from
+  the muzzle as drawn (the game's locator through VrGunMap), its direction the game's muzzle row mapped (a worked
+  gun's held frame turned it off the hand), plus the game's scatter taken against its camera, which carries a steady
+  lean toward its flat crosshair (NOTES 2026-11-27/28). Now: VrReticleTick measures the drawn muzzle in the hand's
+  axes each tick (g_ret_off) and the reticle's ray and dot start there; VrAimShot's direction is the hand's barrel
+  (the camera's rows through VrGunAim), the scatter's running mean per gun (kLeanShots, 10) taken off.
+- Spread (user): SpreadScale keeps the game's scatter x0.25 single shot, x0.7 burst, x1 full auto on the AK, G36C,
+  M16 (and M45, BNS), M249; x0.3 on the magnum. The mode is the ammo record's +0x20 (hooks.cpp, VrFireMode).
+- Co-op partner damage (user): coop_shots' 0x1DB7B0 wrapper took the pellet (ecx origin, [esp+8] direction) before
+  VrFireShot turned them onto the hand, so a vr player's shots went to the other copy along its head's view, from the
+  game's origin: they missed there. VrFireShot is VrAimShot now (no call of its own): aim, then take, then the game.
+  (Read for it, not changed: TakeDamage 0x1E74B0 works damage out (0x1CC1A0 at 0x1E77F4) only when the attacker's
+  controller [+0x324] is there with +0x4D set, else none; the host swaps a partner's hit's attacker to its body, an
+  ally. If partner damage is still low, that flag on the body's controller is the next look.)
+- Physical gunstock (user: a snap with the off hand): the off hand's grip still holds the gun logically (the pump,
+  the M203's trigger) but with VR SETTINGS > PHYSICAL GUNSTOCK on its hand stays drawn on its controller (VrGunPose,
+  VrPoseArms' free_left), the grip never aims (only the stock's line), no one-handed kick or spread.
+- Magnum's off hand: the glock's (the AK's hand in the gun's axes under the grip), free the pistol's; the magnum's
+  settled-arms snapshot leaves the off hand's bones alone.
+- Remington: gripping off hand 7.5 cm back along the barrel, gun hand 1.5 cm down on the gun. The grenade launcher
+  (GRL: the user's "M203"; the M16+M203's hold is as it was): gripping off hand 30.5 cm back; its grab point is
+  that drawn hand (g_grl_grab: the game's palm, read in VrPoseArms before the free hand replaces it, less
+  kLauncherOffBack), the zone on 7.5 cm toward the muzzle (LeftHold's along, negative that way). Bones moved in VrPoseArms, so
+  the rests (the gun's placing, the grab point) move too.
+- Stocks: Scaled() in StockOf: the M16's (and BNS's) x0.9 about its bore at the receiver's end (y 0.0715, z -0.12);
+  the M249's x0.9 across, x0.7 along about its back plate (y 0.072, z -0.144), only vertices behind z -0.1405 (its
+  right side shares the mesh).
+- Walther scope glass radius 0.022 -> 0.044 (ScopeFit).
+- RPG rocket's take point (NearLeftShoulder): 22 cm out from the head's middle (was 15), 3 cm back (was 8).
+- Pistol and glock magazine taken 7.5 cm lower: GunParts entry_below lengthens the well's line down (the seat check).
+- Launched grenades: 0x1DCE60's wrap (coop_world.cpp) calls VrGrenadeAim for the player's (GRL, BNS): placed at
+  the drawn muzzle, the M203's 17 cm back and 6.6 cm down (its bore y 0.0055 vs the rifle's 0.0715), velocity
+  turned with the hand.
+- Co-op death camera: Watch() is third person: 2.2 m behind and 0.6 m over the partner's eye, level, the way it
+  faces; the game's line test (0x1DAFF0) from just behind its head brings it in 0.3 m short of a wall. The control
+  channel's `watch ahead N` is `watch behind N`.
+- Not looked at yet: the partner's crash and its quit (its logs weren't on this PC or the headset).
+
+## 2026-12-04: the launcher's progress and the restart after an update
+
+- No bar seen (user, a build and an update): the status and ProgressBar sat under the long description, three lines
+  and two button rows, off the Quest panel's bottom. Now at the top (BuildActivity `working`): the step, a 24 dp bar
+  tinted green on a light track, and a readout: `done of total unit` (Job.unit: "files compiled", "textures
+  converted"; the update's MB), the time so far, and about how long left from the rate since the count began (after
+  3 s). A step with no count (unpack, recompile, link, install) runs the bar indeterminate.
+- Restart after an update (user): Updater marks prefs `launcher/restart_after_update` before the install (cleared on a
+  failed one); UpdatedReceiver (MY_PACKAGE_REPLACED, not exported) takes the mark, starts BuildService's game build
+  (a foreground start is allowed from this broadcast) and the launcher (an activity start from a receiver may be
+  blocked as a background start: then the build's notification or opening the app gets there).
+  UpdatedReceiver.playWhenBuilt makes the launcher count down when that build ends, however it was opened. An adb
+  install opens nothing, unless `dev_restart` is in the app's files folder (taken once): the restart's test.

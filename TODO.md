@@ -503,4 +503,5 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [x] decide with the user: the on-headset apk may be published once check_apk.py finds no game files (2026-12-03)
 - [ ] the Builder's upscaled textures (textures_upscaled) on the headset: not made there (needs the upscaler)
 - [ ] release: package.py doesn't include the llvm build; who builds and ships the -Pondevice apk
-- [ ] launcher: a build progress bar for the first build and rebuilds, with a light readout (step, files compiled of 65, time so far and left) (user, 2026-12-03, later)
+- [x] launcher: the build shows no progress bar at all (user, v0.5.3 "Build the game" after the update: check the ProgressBar's style/visibility on the quest and Job.progressTotal per step)
+- [x] launcher: a build progress bar for the first build and rebuilds, with a light readout (step, files compiled of 65, time so far and left) (user, 2026-12-03, later; built 2026-12-04: at the top, step, bar, count, time so far and left)

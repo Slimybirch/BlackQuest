@@ -24,7 +24,19 @@ final class Updater {
     static volatile String status = "";
     static volatile int done, total;  // kB, for the progress bar
 
+    private static final String PREFS = "launcher", RESTART = "restart_after_update";
+
     private Updater() {}
+
+    // UpdatedReceiver: whether this replacement was the launcher's update (the mark, taken once). dev_restart in the
+    // app's files folder stands in for it, for an adb install's test of the restart
+    static boolean takeRestart(Context c) {
+        boolean mark = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(RESTART, false);
+        if (mark) c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(RESTART, false).commit();
+        File dev = new File(c.getExternalFilesDir(null), "dev_restart");
+        if (dev.delete()) mark = true;
+        return mark;
+    }
 
     static void start(Context context, String url, String tag) {
         if (busy) return;
@@ -37,6 +49,8 @@ final class Updater {
             try {
                 download(url, apk);
                 status = "Installing " + tag + " (confirm on the next screen)...";
+                // the mark for UpdatedReceiver: once the new apk is in, the game is built again and started
+                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(RESTART, true).commit();
                 install(app, apk);
             } catch (Exception e) {
                 status = "Update failed: " + e.getMessage();
@@ -45,9 +59,11 @@ final class Updater {
         }, "Update").start();
     }
 
-    // the installer's answer, from BuildActivity's receiver
-    static void finished(String message) {
+    // the installer's answer, from BuildActivity's receiver (installed, android stops the app first: this is a failure's)
+    static void finished(Context c, boolean installed, String message) {
         status = message;
+        // not put in: no restart mark left over for a later install
+        if (!installed) c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(RESTART, false).apply();
         busy = false;
     }
 

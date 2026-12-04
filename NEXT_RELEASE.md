@@ -1,0 +1,9 @@
+- Aim: the reticle sits where the shots go (both from the muzzle, down the barrel), the game's steady lean taken off
+- Long rifles: much tighter in single shot, a little in burst; the magnum far and accurate
+- Co-op: a VR partner's shots hit on the host what they aimed at (they were sent along the head's view)
+- Co-op: down, the camera follows a living partner in third person
+- Physical gunstock: the off hand no longer snaps onto the gun
+- Walther scope twice as big; RPG rocket taken further out on the shoulder; pistol and Glock magazines taken in lower
+- Remington, grenade launcher and magnum off hands moved; M16 and M249 stocks smaller; the grenade launcher's and the M203's grenades leave their barrels
+- Headset build: the launcher shows the build's and update's progress at the top: a bar, files compiled, time so far and left
+- Headset build: after an update the game is built again and starts by itself

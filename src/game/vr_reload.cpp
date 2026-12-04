@@ -131,6 +131,9 @@ struct GunParts {
     float depth = 0;
     // how near the line up the well the held top must come to slide home (0: kSeatReach)
     float seat_reach = 0;
+    // the line runs on this much further down out of the well's mouth: the magazine's taken in lower (the pistols'
+    // grips: user 2026-12-04, a few inches lower)
+    float entry_below = 0;
     // the rack zone runs from the rack point this far along this (mesh) direction, an invisible extension of a knob
     // (the user's: a knob is too small to close a fist on), taken within rack_reach of it (0: kRackReach); a slide
     // taken palm over is the point alone
@@ -175,16 +178,19 @@ const GunParts kAk = {.mag = 81, .slide = 84, .travel = 0.07f, .mid = {0, -0.054
 // the pistols' slides are taken anywhere over the top of their back half, or its sides (user): the zone a line 1.4 cm
 // over the slide's top from its rear end to its middle, 4 cm round it
 constexpr float kSlideReach = 0.05f;
+// the pistol's and glock's magazine taken in this much lower under the grip (user 2026-12-04: a few inches)
+constexpr float kPistolEntryBelow = 0.075f;
 // pistol: magazine 114 in the grip, slide 117 (measured on the headset; z -0.094..0.129, its top y 0.066)
 const GunParts kPistol = {.mag = 114, .slide = 117, .travel = 0.037f, .mid = {0, -0.022f, -0.057f},
                           .up = {0, 0.98f, 0.19f}, .top = 0.044f, .bottom = -0.051f, .measured = true, .rack_bone = 117,
-                          .rack = {0, 0.080f, -0.094f}, .hold = 0.025f, .rack_out = {0, 0, 1}, .rack_len = 0.111f,
-                          .rack_reach = kSlideReach, .hold_open = true};
+                          .rack = {0, 0.080f, -0.094f}, .hold = 0.025f, .entry_below = kPistolEntryBelow,
+                          .rack_out = {0, 0, 1}, .rack_len = 0.111f, .rack_reach = kSlideReach, .hold_open = true};
 // glock: magazine 117 in the grip, its rounds 114, slide 120 (z -0.090..0.101, its top y 0.060)
 const GunParts kGlock = {.mag = 117, .slide = 120, .travel = 0.035f, .mid = {0, -0.012f, -0.047f},
                          .up = {0, 0.95f, 0.31f}, .top = 0.050f, .bottom = -0.078f, .measured = true, .bullets = 114,
-                         .rack_bone = 120, .rack = {0, 0.074f, -0.090f}, .hold = 0.03f, .rack_out = {0, 0, 1},
-                         .rack_len = 0.096f, .rack_reach = kSlideReach, .hold_open = true};
+                         .rack_bone = 120, .rack = {0, 0.074f, -0.090f}, .hold = 0.03f,
+                         .entry_below = kPistolEntryBelow, .rack_out = {0, 0, 1}, .rack_len = 0.096f,
+                         .rack_reach = kSlideReach, .hold_open = true};
 // g36c: magazine 78, the handle on 81
 const GunParts kG36 = {.mag = 78, .slide = 81, .travel = 0.07f, .mid = {0, -0.055f, 0.075f}, .up = {0, 0.99f, -0.14f},
                        .top = 0.069f, .bottom = -0.069f, .rack_bone = 81, .rack = {0.025f, 0.076f, 0.100f},
@@ -635,7 +641,9 @@ bool NearChest(const xr::Hand& h, const float* head) {
 
 // over the left shoulder (a rocket: user): a ball just above it, a little behind the headset (the weapon switch's
 // over the right, mirrored, a little bigger)
-constexpr float kLShoulderRight = -0.15f, kLShoulderBack = 0.08f, kLShoulderUp = -0.08f, kLShoulderReach = 0.14f;
+// (user 2026-12-04: further out along the shoulder, a few inches from the side of the head: 15 to 22 cm out from the
+// head's middle, the side of the head about 9 cm, and level with it, 8 cm back to 3)
+constexpr float kLShoulderRight = -0.22f, kLShoulderBack = 0.03f, kLShoulderUp = -0.08f, kLShoulderReach = 0.14f;
 bool NearLeftShoulder(const xr::Hand& h, const float* head) {
     float hy, hp;
     if (!xr::HeadAngles(hy, hp)) return false;
@@ -1725,7 +1733,7 @@ void VrReloadTick() {
                 float v[3];
                 for (int i = 0; i < 3; i++) v[i] = (pc[i] + pu[i] * g_mag_top) - (g_well[i] + g_axis[i] * g_mag_top);
                 float s = v[0] * g_axis[0] + v[1] * g_axis[1] + v[2] * g_axis[2];  // < 0: below its seat
-                float t = std::clamp(s, -depth, 0.0f), d2 = 0;
+                float t = std::clamp(s, -(depth + g_parts.entry_below), 0.0f), d2 = 0;
                 for (int i = 0; i < 3; i++) d2 += (v[i] - g_axis[i] * t) * (v[i] - g_axis[i] * t);
                 dist = std::sqrt(d2);
                 below = std::max(-s, 0.0f);

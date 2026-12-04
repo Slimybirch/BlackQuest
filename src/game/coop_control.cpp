@@ -606,7 +606,7 @@ std::string Run(const std::string& line) {
     }
     if (c == "watch") {  // watch [next]: the partner this copy shows while down
         if (a.size() > 1 && a[1] == "next") coop::life::WatchNext();
-        if (a.size() > 2 && a[1] == "ahead") coop::life::WatchAhead(float(std::atof(a[2].c_str())));
+        if (a.size() > 2 && a[1] == "behind") coop::life::WatchBehind(float(std::atof(a[2].c_str())));
         return "watching " + std::to_string(coop::life::Watching());
     }
     if (c == "revive") return coop::life::Revive(*g_ctx, "asked") ? "revived" : "not down";
