@@ -201,6 +201,9 @@ if(BLACKQUEST_ONDEVICE)
     target_link_libraries(blackquest_deps PRIVATE SDL3::SDL3 OpenXR::openxr_loader)
     target_link_options(blackquest_deps PRIVATE -Wl,-z,max-page-size=16384)
     add_dependencies(blackquest_deps main_host glslang glslang-default-resource-limits)
+    # relinked when the archives change: the kit is copied after its link, and the stub alone never changes
+    set_target_properties(blackquest_deps PROPERTIES LINK_DEPENDS
+        "$<TARGET_FILE:main_host>;$<TARGET_FILE:glslang>;$<TARGET_FILE:glslang-default-resource-limits>")
     # the launcher of the build's tools (ondevice/game/cpp/spawn.cpp: exit status and peak memory from wait4)
     add_library(blackquest_spawn SHARED ${REPO}/ondevice/game/cpp/spawn.cpp)
     target_link_options(blackquest_spawn PRIVATE -Wl,-z,max-page-size=16384)

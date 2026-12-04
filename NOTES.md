@@ -3014,3 +3014,11 @@ the gun hand 0.06.
 - Build it: ondevice/build-game.bat (after ondevice/build.bat's llvm build). The licenses of all it carries go in
   assets/licenses (stage_game.py), shown by Licenses: all permissive (Apache-2.0 with the LLVM exception, the NDK's
   notices, zlib, MIT, BSD, Apache-2.0).
+
+## 2026-12-03: co-op rescue on the sticks; the on-device kit refreshed
+- `coop::PadRescue` (both stick clicks held 1 s, coop.cpp) had no caller: "get me out of here" was only reachable
+  from the control channel's `rescue`. now called first in `game::Pad` (game_info.cpp) on the raw buttons; in vr the
+  controllers' stick clicks are pad bits 6 and 7 (xr.cpp), so it works with the quest controllers too.
+- the host kit (out/ondevice/hostkit) is copied in blackquest_deps' POST_BUILD, but that stub never changed, so it
+  never relinked: host code changes after the first kit didn't reach the apk (v0.5.0-0.5.2 changed only java, so they
+  were right). LINK_DEPENDS on the three archives makes it relink (CMakeLists.txt). check: llvm-nm on the kit.

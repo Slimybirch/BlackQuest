@@ -1,0 +1,2 @@
+- Co-op: "get me out of here" works: click and hold both sticks for a second when stuck and you're put beside your partner (it was never hooked up)
+- Headset build: game code changes now reach the headset's build (its kit was left at the first build's)

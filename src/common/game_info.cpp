@@ -20,6 +20,9 @@ namespace {
 // port 0 has the touch controls, the keyboard and mouse; the game sees no input while the panel is open
 void Pad(int port, input::Pad& pad) {
     input::SeenPad(pad);
+    // co-op's "get me out of here", both sticks clicked a second: the raw buttons, before the panel or a real crouch
+    // changes them (in vr the controllers' stick clicks are these bits too)
+    coop::PadRescue(port, pad.buttons);
     if (port == 0) pad.connected = true;
     if (app::MenuOpen() && !xr::Active()) pad = input::Pad{.connected = pad.connected};
     else if (port == 0) {
