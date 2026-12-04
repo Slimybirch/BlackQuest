@@ -2,7 +2,6 @@ package com.slimybirch.blackquest.ondevice;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.IntentFilter;
@@ -50,6 +49,8 @@ public class BuildActivity extends Activity {
     private boolean autoStarted;   // the first build was started by itself this time
     private boolean startedHere;   // a game build started from this screen: play when it's done
     private boolean wasRunning;
+    private boolean accessAsked;   // the access dialog was shown this run
+    private AlertDialog accessDialog;
     private static final int COUNTDOWN = 15;
     private int countdown = -1;    // seconds to the game starting by itself, -1 none
     private int jobs;
@@ -226,6 +227,10 @@ public class BuildActivity extends Activity {
 
     private void startBuild(boolean clean, boolean alsoHd) {
         if (BuildService.running || Updater.busy) return;
+        if (!Places.hasAccess()) {
+            askAccess();
+            return;
+        }
         Job.status = "Starting the build...";
         startedHere = true;
         startForegroundService(new Intent(this, BuildService.class)
@@ -238,6 +243,10 @@ public class BuildActivity extends Activity {
 
     private void startHd() {
         if (BuildService.running || Updater.busy) return;
+        if (!Places.hasAccess()) {
+            askAccess();
+            return;
+        }
         Job.status = "Starting the HD conversion...";
         startedHere = false;
         startForegroundService(new Intent(this, BuildService.class).putExtra(BuildService.EXTRA_HD, true));
@@ -262,6 +271,9 @@ public class BuildActivity extends Activity {
             game.setText("Game: " + (ready ? "built" : built ? "this app was updated, the game needs building again"
                     : "not built yet"));
             if (ticks % 10 == 0) hd.setText(hdText());
+            // without it nothing can be read: asked once a run by itself (the button stays for a later change of mind)
+            if (!Places.hasAccess() && !accessAsked && !isFinishing()) askAccess();
+            if (Places.hasAccess() && accessDialog != null && accessDialog.isShowing()) accessDialog.dismiss();
             boolean updating = Updater.busy;
             play.setEnabled(ready && !running && !updating);
             update.setEnabled(!running && !updating);
@@ -321,24 +333,40 @@ public class BuildActivity extends Activity {
         handler.removeCallbacks(poll);
     }
 
-    // as BlackActivity: the app's own all files access page, else the list of all apps', else its details
+    private void askAccess() {
+        accessAsked = true;
+        if (accessDialog != null && accessDialog.isShowing()) return;
+        accessDialog = new AlertDialog.Builder(this)
+                .setTitle("File access")
+                .setMessage("BlackQuest reads your disc (and the HD pack) from /storage/emulated/0/Black. On the next screen "
+                        + "turn on \"Allow access to manage all files\" for BlackQuest, then come back here.")
+                .setPositiveButton("Allow access", (d, w) -> openAccessSettings())
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    // as BlackActivity: the app's own all files access page, else the list of all apps', else its details (on the
+    // quest that one opens in the system's own settings). any failure tries the next, and says so if none opens
     private void openAccessSettings() {
         if (Build.VERSION.SDK_INT < 30) {
             requestPermissions(new String[] {android.Manifest.permission.READ_EXTERNAL_STORAGE,
                     android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
             return;
         }
-        try {
-            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
-        } catch (ActivityNotFoundException e) {
+        Uri pkg = Uri.parse("package:" + getPackageName());
+        Intent[] tries = {
+                new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg),
+                new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)};
+        for (Intent i : tries) {
             try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-            } catch (ActivityNotFoundException e2) {
-                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + getPackageName())));
+                startActivity(i);
+                return;
+            } catch (RuntimeException e) {
+                // not there, or refused: the next
             }
         }
+        Job.status = "No settings screen opened: allow BlackQuest's file access in the headset's Settings > Apps.";
     }
 
     // the notices of what the apk carries (assets/licenses, ondevice/stage_game.py gathers them)

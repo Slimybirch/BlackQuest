@@ -1,0 +1,1 @@
+- Headset build: the launcher asks for file access by itself when it's missing and opens the Quest's settings page for it

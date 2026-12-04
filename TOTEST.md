@@ -16,6 +16,7 @@ Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay
 - [ ] On-device build: the game it built plays as the pc-built one (title, a mission, a reload, the settings panel) (confirm)
 - [ ] On-device build: with the headset off mid-build (screen off) the build goes on and finishes (confirm)
 - [ ] On-device build: next launch, a big 15 s countdown shows at the top and on Play, then the game starts; a tap anywhere stops it and Play starts it (confirm)
+- [x] On-device build: without file access, the launcher asks by itself (and Build/Convert ask too); Allow access opens the Quest's all-files page, and back on the launcher it reads allowed and builds (confirm)
 - [ ] On-device build: with a newer release out, the launcher shows Update to vX and its changes; Update downloads, asks to allow installing (once), installs, and the next launch rebuilds the game (confirm)
 - [ ] On-device build: Convert HD textures (pack folder copied into /storage/emulated/0/Black) converts 563 textures (hd-textures-latest.log), and VR SETTINGS > TEXTURES > HD PACK shows them (confirm)
 - [ ] On-device build: a Europe disc image builds and plays (confirm)
