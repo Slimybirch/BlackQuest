@@ -87,7 +87,8 @@
 - [x] projectiles: RPG and grenade launcher from the gun (launchers by hand, Phase 5)
 - [x] the head-locked crosshair hidden (the barrel reticle)
 - [ ] aiming in (LT) in vr: zoom off, gun stays in the hand
-- [ ] arms: forearms trailing the hands look odd (trim/hide option); the hand lets go briefly in melee; left-handed option
+- [x] (built 2026-12-04) arms: forearms trailing the hands: the ARMS option (FULL, SHORT, HANDS ONLY); melee: the game's swing not seen (arms held), its clip 4x fast
+- [ ] left-handed option
 - [x] two handed: aiming by the line between the hands (g_two_aim)
 - [x] two-handed weapons (key, user 2026-11-20), pistols included (the pistol cup and Uzi/Mac-10: see Phase 7). Long guns (rifles, shotguns, launchers): the
       off hand grips the fore-grip (grip button near it) and the gun aims along the line between the hands (gun
@@ -254,8 +255,8 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [x] the magnum (MGN/MG5): its speed loader and six rounds by hand (built 2026-11-23: see below)
 - [x] shotgun shells one at a time (2026-11-22: the SPAS 12 and Remington 870; built, tested with dev hands)
 - [ ] the user's hand test of the shotguns: shells pinched on the off hand's trigger, the open pump, semi-auto's
-  speed, no rock after shots (SPAS, Remington, Walther)
-- [ ] the user's check of the Uzi's and Walther's off hand (the M16's angle, at a fore-grip: 2026-11-23)
+  speed, no rock after shots (SPAS, Remington, Walther) (user 2026-12-04: the open pump takes shells properly; the shell's hold redone to the game's loading picture, upright in the pinch: fixed and seen on the SPAS 2026-12-04 (dev_fakeleft_near), the Remington the user's to check; semi-auto's speed and the rock not reported)
+- [x] the user's check of the Uzi's and Walther's off hand (the M16's angle, at a fore-grip: 2026-11-23) (user 2026-12-04: good but a finger each, below)
 - [x] launchers (2026-11-23): the RPG and grenade launcher by hand (built, run with dev hands)
 - [x] the M16's M203 (BNS) grenades by hand (2026-11-23, B203, NOTES): run with dev hands; its look is the user's
 - [ ] the M433 grenade: the user inspects it in hand from the waist (not seen drawn in dev screenshots: NOTES "Open")
@@ -331,10 +332,10 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [x] the WA2000's right side (A: its missing left faces copied across)
 - [x] the Walther's rock after a shot (its frame held at rest too), its magazine's catch from the well's bottom, its
       off hand 6 cm nearer the trigger (and the GRL's 8 cm out: both had been moved the wrong way)
-- [ ] the Walther's off hand's angle on the fore-end: the user's look (test hands cup it from under)
+- [x] the Walther's off hand's angle on the fore-end: the user's look (test hands cup it from under) (user 2026-12-04: good)
 - [x] the WA2000's right side the same way
 - [x] the Walther: its magazine's and the off hand's angle; the magazine hard to seat; the rock after a shot (fail)
-- [ ] the Uzi's and Walther's free off hand still turned (the Uzi is one-handed, no fore-grip: user 2026-11-27)
+- [x] the Uzi's and Walther's free off hand still turned (the Uzi is one-handed, no fore-grip: user 2026-11-27) (user 2026-12-04: good)
 - [ ] fails to look at: (shells: pinched, 2026-11-27, to confirm); the RPG's rocket in the hand; grenades into the
       GRL's and M203's open tubes and shutting them; the magnum opening by angling down, its speed loader in the
       hand; the M16's magazine and rack; the M16 and M249 stocks' look; the aim at distance; the hand grenade
@@ -348,7 +349,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       (render resolution, draw distance, TEXTURES: original or the HD pack, for Phase 8), testing
 - [x] Phase 8: load the HD pack only when TEXTURES is HD PACK (vr_hd_textures): checked 2026-11-27, hd::On() gates every lookup
 - [x] (built) the title says PRESS A; the Quest's dialogs (before VR: shown; the update notice: on the panel)
-- [ ] mission 1 headset-on (the user, 2026-11-24 evening);
+- [x] mission 1 headset-on (the user, 2026-11-24 evening); (user 2026-12-04: mission one can be completed)
       on the page now: vignette, seated mode, height calibration, refresh rate
 - [ ] left-handed play: the gun in the left hand, the arms and grips mirrored, the shoulder switch, sticks and melee
 - [x] (dropped) foveation: tried (VK_EXT_fragment_density_map), 45 fps against 55-59 without, reverted (NOTES "foveated rendering tried")
@@ -394,7 +395,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [x] (built) the panel's CO-OP tab (vr_coop.cpp): HOST shows the internet address (api.ipify.org) and port, COPY
       ADDRESS to the clipboard; JOIN: PASTE / TYPE IT (number pad) / CONNECT, FIND GAMES ON THIS WI-FI; the
       players' names (HOST, YOU); YOUR NAME on a letter pad; PORT
-- [ ] headset run: hosting at the title, the tab, the address found and copied (needs the user's go-ahead)
+- [x] headset run: hosting at the title, the tab, the address found and copied (needs the user's go-ahead) (user 2026-12-04: hosting works)
 - [ ] the first internet test (the user hosts, port 45410 UDP forwarded to the headset)
 - [x] (built 2026-11-24, not run) VR on the wire: the state carries the gun's barrel (aim, vr_aim); a VR partner's
       body faces its walk (its head's way standing), its torso and weapon its gun's aim and pitch (DriveBody)
@@ -402,10 +403,21 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [x] (built, not run) magazines handed over: a magazine from the chest let go of at a partner's chest (0.55 m of
       its eye less 0.4 m) is theirs: kAmmo event (relayed by the host), one clip off our reserve, one of their gun's
       clips onto theirs (weapons::AddMagazines)
-- [ ] the names over teammates in 3D (the mod draws them on the 2D overlay: wrong in the headset) and its status
-      line; the go-to-teammate (F8 / L3+R3 in the mod) on a VR control; the down player's spectate in VR
+- [x] (built 2026-12-04, not run) the names over teammates in 3D: vr_tags.cpp, a quad over each partner's head
+- [ ] the mod's status line in VR; the go-to-teammate (F8 / L3+R3 in the mod) on a VR control; the down player's spectate in VR
 - [ ] room codes (EOS): see NOTES "room codes"; then a ROOM CODE row (create, join by code on the letter pad)
 - [ ] the player's body: the friendly soldiers' model (see Phase 7's list)
+- [ ] the partner's body (user 2026-12-04), its parts:
+  - [x] (built, not run) the gun in the partner's hand on it (kVrBody's weapon name, the ally's _lod model by 0x1C5CD0)
+  - [x] (built 2026-12-04, not run with a partner) the arms' two-bone IK to the real hands (vr_ally_arms.cpp
+        PartnerArms); tuning left: kHandDown, kGripToWrist, the elbow's way, the hand's roll (only its line is set)
+  - [x] (was) its arms posed to the partner's real hands (kVrBody sends them; PartnerHand). Found and proven on the
+        headset (NOTES 2026-12-04, "an ally's bones"; vr_ally_arms.cpp, dev_allyarms): bones made in 0x97410 under
+        the anim update 0x1801B0, model space in [[[char+0x328]+0x54]+0x50], model->world char+0x70; shoulder/elbow/
+        wrist rt 19/21/23, lt 20/22/24. Left: the two-bone IK on the body's bones in that wrapper, hands to model space
+  - [ ] the same model every mission, mission one's (type 1E): only levels 00, 04, 06, 07 have it (StLevel.bin);
+        the rest need it loaded from level 00's files (the level format's research; the user put it after the rest)
+  - [x] (built 2026-12-04, not run) the body's hold by the gun's kind: made with the partner's pistol (BodyTick, IsPistol)
 - [ ] giving ammo to another player (see Phase 6's list); grenades host-synced (NOTES)
 - [ ] footsteps in co-op (idea from Peterson047/BLACK-XBEMultiplayer, binary only, no source or licence: the idea,
       not code): a partner's steps heard in 3D from the game's own step sounds, walking and running, silent crouched
@@ -455,7 +467,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       HANDS > RETICLE: ON THE BARREL / OFF
 - [x] the game's crosshair: HUD item callback 0xD9480 (hud.cpp kCrosshair), hidden with RETICLE on (headset shot)
 - [ ] check it hid nothing else (hit markers, the grenade warning?) in a real fight
-- [ ] the reticle sat a few degrees left of the pistol's barrel line in a test-hands shot: check with real hands
+- [x] (built 2026-12-04) the pistols' shot and reticle down the barrel as drawn, scatter 0.15 one-handed, none two-handed
 - [x] the reticle at what the barrel hits: the game's own line test (0x1DAFF0) down the barrel each tick (headset: 4.0 m on a wall, misses through the roof at 60 m)
 
 ## Weapons by hand (user, 2026-11-27)
@@ -482,6 +494,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       one in the gun's; a tick (MgnLd1's click) per chamber going past, a faint buzz with each: the user's test
 
 ## From the user's run of 2026-11-29 (2026-12-01)
+- [ ] (built 2026-12-04) the walther's off hand's middle finger mangled, the uzi's little finger (user): LayOddFinger lays the odd one of middle/ring/little as the most regular; check, and read its "fingers apart" log line
 - [x] G36C stock: modelled from the user's photos (tools/g36stock.py), baked from the gun's texture (user: looks good; 12.5% smaller since)
 - [ ] MP5 fire modes fire alike (user): fixed 2026-12-01 (hooks.cpp keeps single 1, burst 3 a pull): the user's test
 - [ ] HD on, guns unchanged (user): read the "hd: gun list texture" lines; gun skins with no pack image need pairs
@@ -499,9 +512,9 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 ## On-device build (2026-12-03, ondevice/, app/build.gradle -Pondevice; NOTES "the game built on the headset")
 - [x] compile test on the Quest 3: 191.7 s for recompile + compile + link (6 jobs, with -g)
 - [x] host kit (CMake BLACKQUEST_ONDEVICE), the build screen and service, the headset's link, HD conversion; pc checks
-- [ ] headset: first launch build, play, rebuild after an update, HD conversion (TOTEST.md)
+- [x] headset: first launch build, play, rebuild after an update, HD conversion (TOTEST.md) (user 2026-12-04: updated and rebuilt on the headset)
 - [x] decide with the user: the on-headset apk may be published once check_apk.py finds no game files (2026-12-03)
 - [ ] the Builder's upscaled textures (textures_upscaled) on the headset: not made there (needs the upscaler)
-- [ ] release: package.py doesn't include the llvm build; who builds and ships the -Pondevice apk
+- [x] release: package.py doesn't include the llvm build; who builds and ships the -Pondevice apk (user 2026-12-04: shipped, v0.5.1-v0.5.4)
 - [x] launcher: the build shows no progress bar at all (user, v0.5.3 "Build the game" after the update: check the ProgressBar's style/visibility on the quest and Job.progressTotal per step)
 - [x] launcher: a build progress bar for the first build and rebuilds, with a light readout (step, files compiled of 65, time so far and left) (user, 2026-12-03, later; built 2026-12-04: at the top, step, bar, count, time so far and left)

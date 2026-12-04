@@ -22,6 +22,7 @@ void LogicTick(X86Context& ctx);  // after the logic tick 0x1E7FF0: puppets made
 void Died(uint64_t name);         // a puppet of that spawner died here: the host's states of just before do not remake it
 void LevelReset();
 bool IsBody(uint32_t ch);  // the partner's body: no world event, no puppet
+int BodyOf(uint32_t ch);   // blackquest: whose body it is (the partner's player number), -1 none
 uint32_t Body();           // the partner's body's character, 0 when none
 bool Puppets();            // joining copy: the host's enemies are puppets here now (the host heard)
 bool HostsEnemies();

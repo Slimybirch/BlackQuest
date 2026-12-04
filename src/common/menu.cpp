@@ -268,7 +268,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
              kDynamicMax, kDynamicHold, kAutoUpdate, kVrTurn, kVrGrip, kVrReload, kVrTotest, kVrGunstock, kVrGunAngle,
              kVrStockHeight, kVrTurnSpeed, kVrViewHeight, kVrHdTextures, kVrVignette, kVrSeated,
-             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer };
+             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms };
 
 using rows::Kind;
 using rows::Row;
@@ -348,6 +348,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kVrGrip, "OFF-HAND GRIP"},
     {Kind::Value, kVrReload, "RELOAD"},
     {Kind::Value, kVrReticle, "RETICLE"},
+    {Kind::Value, kVrArms, "ARMS"},
     {Kind::Value, kVrWallPull, "GUN AT WALLS"},
     {Kind::Heading, -1, "HEIGHT"},
     {Kind::Value, kVrCalibrate, "STAND STRAIGHT AND PRESS"},
@@ -640,6 +641,14 @@ bool StepCheatRow(int id, int step, char (&text)[64]) {
             if (step) o.vr_reticle = !o.vr_reticle;
             std::snprintf(text, sizeof(text), o.vr_reticle ? "ON THE BARREL" : "OFF");
             return true;
+        case kVrArms: {
+            // blackquest (user 2026-12-04, the forearms trailing the hands): the whole arms, half the forearm, or the
+            // hands alone
+            static const char* kArms[] = {"FULL", "SHORT", "HANDS ONLY"};
+            if (step) o.vr_arms = (o.vr_arms + 3 + uint32_t(step)) % 3;
+            std::snprintf(text, sizeof(text), "%s", kArms[o.vr_arms % 3]);
+            return true;
+        }
         case kVrSetup:
             // blackquest (user): the first launch's cards again, in place of the settings
             if (step) o.vr_setup_done = false;

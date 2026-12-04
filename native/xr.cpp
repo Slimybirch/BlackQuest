@@ -131,6 +131,10 @@ XrExtent2Df g_ui_size{};
 constexpr float kCardMetres = 0.17f, kTipMetres = 0.15f;
 XrPosef g_card_pose{{0, 0, 0, 1}, {0, 0, 0}};
 XrExtent2Df g_card_size{};
+// the partners' name tags (SetTags): where each is in local space and how wide, this frame
+float g_tag_at[kMaxTags][3];
+float g_tag_width[kMaxTags];
+int g_tag_count = 0;
 
 const char* ResultName(XrResult r) {
     static char buf[XR_MAX_RESULT_STRING_SIZE];
@@ -1037,6 +1041,14 @@ constexpr float kPanelBesideHud = 1.52f, kPanelBesideScreen = 4.8f;
 std::atomic<bool> g_last_theater{true};
 bool LastTheater() { return g_last_theater.load(std::memory_order_relaxed); }
 
+void SetTags(const float (*at)[3], const float* width, int n) {
+    g_tag_count = std::max(0, std::min(n, int(kMaxTags)));
+    for (int i = 0; i < g_tag_count; i++) {
+        std::memcpy(g_tag_at[i], at[i], sizeof g_tag_at[i]);
+        g_tag_width[i] = width[i];
+    }
+}
+
 void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
     g_last_theater.store(theater || !Stereo(), std::memory_order_relaxed);
     struct Unlock {
@@ -1139,9 +1151,29 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
         hint.subImage.imageRect = {{0, int32_t(kTipY)}, {int32_t(kCardW), int32_t(kTipH)}};
         hint.pose = tip_pose;
         hint.size = tip_size;
-        const XrCompositionLayerBaseHeader* layers[] = {reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj),
-                                                        reinterpret_cast<XrCompositionLayerBaseHeader*>(&over),
-                                                        nullptr};
+        // the partners' name tags: each strip on a quad over the partner's head, turned to face this head (upright:
+        // a name reads level however the head tilts). Layers have no depth, so a tag shows through walls: where they are
+        XrCompositionLayerQuad tags[kMaxTags];
+        int tag_count = 0;
+        if (g_tag_count > 0 && !panel) {
+            Controls c;
+            {
+                std::lock_guard lock(g_controls_lock);
+                c = g_controls;
+            }
+            if (c.head_ok)
+                for (int i = 0; i < g_tag_count; i++) {
+                    const float* p = g_tag_at[i];
+                    float yaw = std::atan2(c.head[0] - p[0], c.head[2] - p[2]);
+                    XrCompositionLayerQuad& q = tags[tag_count++];
+                    q = wrist;
+                    q.subImage.imageRect = {{int32_t(kTagX), int32_t(i * kTagStep)}, {int32_t(kTagW), int32_t(kTagH)}};
+                    q.pose = {{0, std::sin(yaw * 0.5f), 0, std::cos(yaw * 0.5f)}, {p[0], p[1], p[2]}};
+                    q.size = {g_tag_width[i], g_tag_width[i] * kTagH / kTagW};
+                }
+        }
+        const XrCompositionLayerBaseHeader* layers[4 + kMaxTags] = {
+            reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj), reinterpret_cast<XrCompositionLayerBaseHeader*>(&over)};
         XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
         ei.displayTime = g_display_time;
         ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -1151,7 +1183,10 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
             std::lock_guard lock(g_menu_lock);
             g_panel_up = panel && placed, g_theater_up = false;
         }
-        if (ei.layerCount == 1 && g_card_size.width > 0)
+        bool in_play = ei.layerCount == 1;
+        for (int i = 0; in_play && i < tag_count; i++)
+            layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&tags[i]);
+        if (in_play && g_card_size.width > 0)
             layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&wrist);
         if (ei.layerCount >= 1 && !(panel && placed) && tip_size.width > 0)
             layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&hint);

@@ -83,6 +83,10 @@ bool InPlay();                   // the world steps and its player with it
 const float* PartnerForward();   // the partner's view, its last state's forward row
 bool PartnerCrouch();            // the partner crouches
 bool PartnerAim(float out[3]);   // blackquest: a VR partner's gun barrel in the world (false: none, a flat player)
+bool PartnerWeapon(uint32_t& lo, uint32_t& hi);  // blackquest: the gun in the partner's hand, its type's name
+// blackquest: a VR partner's real hand (0 left): its grip from the partner's feet (world axes, metres), its
+// controller's pointing way and top in the world; false for a flat partner, or one not heard from of late
+bool PartnerHand(int hand, float at[3], float fwd[3], float up[3]);
 // the partner's current unit in this level (-1 not in it), its next one activated, the unit its advance waits for
 int PartnerUnit(int* next_active, int* waiting);
 bool PartnerDown();  // the partner is dead in this level, waiting for the team's checkpoint
@@ -100,6 +104,15 @@ struct Marker {
     char text[96] = {};
 };
 bool RemoteMarker(Marker& m);  // false: no partner to show in this level and frame
+// blackquest: the partners in this level for their name tags in the headset, in the game's world (metres): over the
+// head (over the feet when down), its name and distance from this copy's eye; any thread, as of the last game frame
+struct Tag {
+    float at[3];
+    float distance;
+    char name[kNicknameBytes];
+    bool down, paused;
+};
+int Tags(Tag* out, int max);
 bool ProbeMarker(Marker& m);   // the probe's self test: a point ahead of the eye, on the crosshair when all is right
 const char* Status();          // 31 characters at most
 int ProbeLines(char (*lines)[32], int max);

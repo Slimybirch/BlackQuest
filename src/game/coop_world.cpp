@@ -104,6 +104,10 @@ constexpr uint32_t kPropChange3 = 0x1E3DB0;  // eax the prop; to destroyed, 0; r
 constexpr uint32_t kPropDamage4 = 0x1E5070;  // eax the prop; part, damage, from a blast; ret 0xC
 constexpr uint32_t kPropChange4 = 0x1E4B80;  // eax the prop; part, to destroyed; ret 8
 constexpr size_t kPropsMax = 1024;
+// blackquest (user 2026-12-04, a partner's drop seconds after the host sent ~60 props broken in 0.7 s): a partner's
+// prop changes played a few a logic tick, each a hit with its debris, effects and sound, not a burst in one
+constexpr int kPropsPerTick = 6;
+constexpr size_t kPropsBurst = 20;  // this many waiting is logged
 // projectiles: [0x2D1998] makes them; side 3 the player's, 1 its team's AI, 0 the enemy's
 constexpr uint32_t kProjectiles = 0x2D1998;
 constexpr uint32_t kThrowGrenade = 0x1DCE60;  // edi the maker; &matrix, &velocity, side; ret 0xC
@@ -983,7 +987,27 @@ void TickOne(X86Context& ctx) {
     // the partner's prop states: tried as they come and again when a unit comes in
     if (g_props_retry) {
         g_props_retry = false;
-        std::erase_if(g_props, [&](const Event& e) { return e.level == level && ApplyProp(ctx, e) == PropResult::Done; });
+        static size_t told = 0;
+        if (g_props.size() >= kPropsBurst && g_props.size() > told * 2)
+            LOGR("coop: %zu prop changes of the partner's to play, %d a tick", g_props.size(), kPropsPerTick);
+        told = g_props.size() >= kPropsBurst ? std::max(told, g_props.size()) : 0;
+        int budget = kPropsPerTick;
+        for (auto it = g_props.begin(); it != g_props.end();) {
+            if (it->level != level) {
+                ++it;
+                continue;
+            }
+            if (budget <= 0) {
+                g_props_retry = true;  // the rest next tick
+                break;
+            }
+            if (ApplyProp(ctx, *it) == PropResult::Done) {
+                it = g_props.erase(it);
+                budget--;
+            } else {
+                ++it;
+            }
+        }
     }
     if (g_waiting.empty()) {
         HideCollectedPickups(ctx);
@@ -1048,6 +1072,7 @@ void LevelReset() {
     coop::control::LevelReset();
     g_level = level;
     g_load++;
+    LOGR("coop: level %d loaded here (load %u)", int(level), g_load);  // blackquest: each load, for a partner's drop
 }
 
 int8_t LoadLevel() { return g_level; }

@@ -100,6 +100,11 @@ void EndFrame(bool drawn, bool theater = true, bool panel = false, bool card = f
 // launchers' "grip over your left shoulder") the strip under it, kTipH high from kTipY, on a smaller quad just over
 // the off hand
 constexpr uint32_t kCardW = 768, kCardH = 432, kTipY = 448, kTipH = 112;
+// the partners' name tags in co-op (vr_tags.cpp): tag i drawn by imgui into the same swapchain at (kTagX, i * kTagStep),
+// kTagW x kTagH, in the same pass as the card; SetTags (render thread, before EndFrame, n 0 for none) gives each one's
+// place in local space and width in metres, and EndFrame shows it there on a quad turned to the head
+constexpr uint32_t kTagX = 800, kTagW = 640, kTagH = 128, kTagStep = 144, kMaxTags = 7;
+void SetTags(const float (*at)[3], const float* width, int n);
 // render thread: where the right controller's ray meets the card (0..1 across and down); false: off it or not shown
 bool CardPointer(float& u, float& v);
 // the settings panel over play (stereo): the screen's swapchain on a quad 1 m ahead of where the head looked when it

@@ -159,7 +159,17 @@ void VrNoBlur() {
     G<float>(post + 0x830B0) = 0;
 }
 
-void VrLogicTick() { g_logic_ms.store(NowMs(), std::memory_order_relaxed); }
+// when the logic came back after a pause (a gap over 100 ms: a tip's, the pause menu), for a press that ended it
+std::atomic<int64_t> g_resumed_ms{0};
+void VrLogicTick() {
+    int64_t now = NowMs(), was = g_logic_ms.load(std::memory_order_relaxed);
+    if (was && now - was > 100) g_resumed_ms.store(now, std::memory_order_relaxed);
+    g_logic_ms.store(now, std::memory_order_relaxed);
+}
+int64_t VrSinceResumeMs() {  // since play came back from the last pause (a large number if none)
+    int64_t t = g_resumed_ms.load(std::memory_order_relaxed);
+    return t ? NowMs() - t : int64_t(1) << 40;
+}
 // hints too: the game pauses for some (level 1's "red hit ring indicates attack direction"), its hud still up and no
 // menu page; not a menu (no settings panel, the hud kept head-locked) unless asked for
 std::atomic<bool> g_page_up{false};  // a menu page is up (VrPad, game thread)

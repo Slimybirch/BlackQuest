@@ -49,6 +49,7 @@ uint32_t HeldWeapon();
 
 namespace game {
 bool VrLogicStopped();  // vr_body.cpp: the game's logic paused (a tip's pause, the pause menu)
+int64_t VrSinceResumeMs();  // vr_body.cpp: since the logic came back from its last pause
 
 bool VrHandWorld(int hand, float* pos, float* vel);  // vr_gun.cpp: a hand's grip in the game's world, metres
 
@@ -78,6 +79,7 @@ bool VrFireHeld();                            // vr_body.cpp: the fire trigger i
 bool VrLeftOnGun();                           // vr_gun.cpp
 float VrLeftFore();                           // vr_gun.cpp: the off hand from the fore-grip (m)
 bool VrPinchAt(float* p);  // vr_gun.cpp: a pinched shell's place in the left controller's axes
+float VrShellLean();       // vr_gun.cpp: a pinched shell's lean from the controller's top toward its way
 float VrPinchIn();         // vr_gun.cpp: its middle past the pinch
 bool VrForeAt(float* c);                      // vr_gun.cpp: where the off hand takes the gun (C)
 bool VrLeftOnGun();
@@ -701,9 +703,22 @@ bool HeldMagOf(const xr::Hand& h, float yaw, float pitch, float hold, float* mid
     if (VrPinchAt(pinch)) {
         float xl[3] = {ul[1] * -fl[2] - ul[2] * -fl[1], ul[2] * -fl[0] - ul[0] * -fl[2], ul[0] * -fl[1] - ul[1] * -fl[0]};
         float o[3];
-        for (int i = 0; i < 3; i++) rl[i] = fl[i], frl[i] = ul[i], o[i] = xl[i] * pinch[0] + ul[i] * pinch[1] - fl[i] * pinch[2];
+        // (user 2026-12-04, a picture of the game's own hand loading a shotgun: the shell stood up out of the pinch,
+        // red end up, the brass in the thumb and index finger, leaning toward the gun: the controller's top leaned
+        // kShellLean on toward its way. A shell's length is its up (seen up close, dev_fakeleft_near, 2026-12-04:
+        // laid on the front it lay flat under the fist), the front square to it; its middle up the line from the pinch
+        float lc = std::cos(VrShellLean()), ls = std::sin(VrShellLean());
+        for (int i = 0; i < 3; i++)
+            rl[i] = lc * ul[i] + ls * fl[i], frl[i] = ls * ul[i] - lc * fl[i],
+            o[i] = xl[i] * pinch[0] + ul[i] * pinch[1] - fl[i] * pinch[2];
         for (int i = 0; i < 3; i++) p[i] += U[i] * o[0] + U[3 + i] * o[1] + U[6 + i] * o[2];
         hold = VrPinchIn();
+        for (int i = 0; i < 3; i++) {
+            up[i] = U[i] * rl[0] + U[3 + i] * rl[1] + U[6 + i] * rl[2];
+            front[i] = U[i] * frl[0] + U[3 + i] * frl[1] + U[6 + i] * frl[2];
+            mid[i] = p[i] + up[i] * hold;
+        }
+        return true;
     }
     for (int i = 0; i < 3; i++) {
         up[i] = U[i] * rl[0] + U[3 + i] * rl[1] + U[6 + i] * rl[2];
@@ -1283,12 +1298,23 @@ void VrReloadTick() {
     if (g_parts.shells) a_edge = false;  // no magazine to drop
     // A while the game's logic is paused (a tip waits for A: user 2026-11-27, it dropped the magazine) is the game's:
     // this tick runs with the gun's draw, paused or not. dev_tipa: A pressed now and then in such a pause (its test)
+    // (user 2026-12-04: mission 1's first tip, cleared with A, still dropped the magazine: the game can take the
+    // press and play on in the same frame, so this tick saw a fresh A with the logic running. A press starting within
+    // kAfterPause of play coming back is the tip's too)
+    static auto stopped_at = std::chrono::steady_clock::time_point{};
+    constexpr auto kAfterPause = std::chrono::milliseconds(600);
     if (game::VrLogicStopped()) {
         static const bool dev_tipa = std::filesystem::exists(app::ExeDir() / "dev_tipa");
         if (dev_tipa && !a_was) LOGR("vr reload: dev_tipa: A in the paused game"), a_edge = true;
         if (a_edge) LOGR("vr reload: A in the paused game, left to the game");
         a_edge = false;
         a_was = true;
+        stopped_at = std::chrono::steady_clock::now();
+    } else if (a_edge && ((stopped_at != std::chrono::steady_clock::time_point{} &&
+                           std::chrono::steady_clock::now() - stopped_at < kAfterPause) ||
+                          game::VrSinceResumeMs() < kAfterPause.count())) {
+        LOGR("vr reload: A as play came back from a pause, left to the game");
+        a_edge = false;
     }
     bool latch_edge = g_parts.revolver && a_edge;  // the revolver's A is its latch, not an eject
     if (g_parts.revolver) a_edge = false;
@@ -1448,6 +1474,10 @@ void VrReloadTick() {
         fresh_done = true, state = 3, grab_was = true;
     // dev_maghand: 2 s after an eject a magazine is in the off hand (to see it held, and the dropped one land)
     if (state == 1 && VrMagOutSeconds() > 2 && std::filesystem::exists(app::ExeDir() / "dev_maghand")) state = 2;
+    // (a shotgun: a shell taken into the hand at once, from the reserve, while the gun has room: to look at the pinch)
+    if (state == 0 && g_parts.shells && !g_parts.launcher && reserve > 0 && clip < a.size &&
+        std::filesystem::exists(app::ExeDir() / "dev_maghand"))
+        state = 2;
     if (state == 2 && std::filesystem::exists(app::ExeDir() / "dev_maghand")) grab = true, grab_was = true;
     // dev_racksound: 10 s into this gun its rack's sounds, pull then release half a second later (to hear them)
     if (std::filesystem::exists(app::ExeDir() / "dev_racksound")) {
@@ -1755,6 +1785,7 @@ void VrReloadTick() {
             LOGR("vr reload: %s held top %.3f from the well, %.3f below its seat", code.c_str(), dist, below);
         }
         if (dev_phase >= (tube ? 4 : 2) && dev_phase < (tube ? 6 : 4)) dist = 0;  // dev_shells: at the port
+        if (std::filesystem::exists(app::ExeDir() / "dev_maghand")) dist = 1;  // dev_maghand: held, never put in
         if (rev_dev_seat) dist = 0;  // dev_revolver: at the cylinder
         if (!g_seating && known &&
             dist < (g_parts.shells ? kShellReach : g_parts.seat_reach > 0 ? g_parts.seat_reach : kSeatReach)) {

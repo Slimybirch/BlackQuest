@@ -1,0 +1,91 @@
+// the partners' name tags in the headset (user 2026-12-04; the flat mod draws them on the 2d overlay, which is wrong
+// in stereo): each partner's name over its head on a small quad of its own (xr.cpp), drawn here by imgui into a strip
+// of the screen's swapchain in the card's pass. a tag keeps about the same size in the view whatever the distance,
+// and shows through walls (layers have no depth): it's where the partner is
+#include <imgui.h>
+
+#include <algorithm>
+#include <cstdio>
+
+#include "game/coop.h"
+#include "xr.h"
+
+namespace game {
+bool VrWorldToLocal(const float* w, float* local);  // vr_gun.cpp
+
+namespace {
+constexpr float kTagAngle = 0.075f;  // the tag's width over its distance: about 4.3 degrees across
+constexpr float kTagMin = 0.22f, kTagMax = 4.0f;  // m
+
+// render thread: this frame's tags, set by VrTagsWanted and drawn by VrTagsUi in the same frame
+coop::Tag g_tags[xr::kMaxTags];
+int g_count = 0;
+}  // namespace
+
+// render thread, before the card's pass: the tags to show this frame, placed in the room (false: none)
+bool VrTagsWanted() {
+    g_count = 0;
+    float at[xr::kMaxTags][3], width[xr::kMaxTags];
+    if (xr::Stereo()) {
+        coop::Tag all[coop::kMaxPlayers];
+        int n = coop::Tags(all, coop::kMaxPlayers);
+        for (int i = 0; i < n && g_count < int(xr::kMaxTags); i++) {
+            if (!VrWorldToLocal(all[i].at, at[g_count])) continue;
+            width[g_count] = std::clamp(all[i].distance * kTagAngle, kTagMin, kTagMax);
+            g_tags[g_count++] = all[i];
+        }
+    }
+    xr::SetTags(at, width, g_count);
+    return g_count > 0;
+}
+
+// render thread, in the card's imgui frame: each tag's strip, the name big and its distance (or DOWN) under it
+void VrTagsUi() {
+    const float W = float(xr::kTagW), H = float(xr::kTagH);
+    for (int i = 0; i < g_count; i++) {
+        const coop::Tag& t = g_tags[i];
+        char id[16], line[32];
+        std::snprintf(id, sizeof id, "##tag%d", i);
+        if (t.down) std::snprintf(line, sizeof line, "DOWN  %.0f m", double(t.distance));
+        else if (t.paused) std::snprintf(line, sizeof line, "PAUSED  %.0f m", double(t.distance));
+        else std::snprintf(line, sizeof line, "%.0f m", double(t.distance));
+        ImGui::SetNextWindowPos(ImVec2(float(xr::kTagX), float(i * xr::kTagStep)));
+        ImGui::SetNextWindowSize(ImVec2(W, H));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 24.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 6));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 3.0f);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(16, 18, 22, 170));
+        ImGui::PushStyleColor(ImGuiCol_Border, t.down ? IM_COL32(240, 85, 75, 255) : IM_COL32(90, 200, 230, 255));
+        ImGui::Begin(id, nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGui::SetWindowFontScale(1.0f);
+        float em = ImGui::GetFontSize();
+        // the name as big as fits (60 px letters at most), the line under it 30 px
+        float name_w = std::max(ImGui::CalcTextSize(t.name).x, 1.0f);
+        float scale = std::min(60.0f / em, (W - 40) / name_w);
+        ImGui::SetWindowFontScale(scale);
+        ImVec2 ns = ImGui::CalcTextSize(t.name);
+        ImGui::SetWindowFontScale(30.0f / em);
+        ImVec2 ls = ImGui::CalcTextSize(line);
+        float top = (H - ns.y - ls.y) / 2;
+        ImGui::SetWindowFontScale(scale);
+        ImGui::SetCursorPos(ImVec2((W - ns.x) / 2, top));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(245, 245, 245, 255));
+        ImGui::TextUnformatted(t.name);
+        ImGui::PopStyleColor();
+        ImGui::SetWindowFontScale(30.0f / em);
+        ImGui::SetCursorPos(ImVec2((W - ls.x) / 2, top + ns.y));
+        ImGui::PushStyleColor(ImGuiCol_Text, t.down     ? IM_COL32(240, 85, 75, 255)
+                                             : t.paused ? IM_COL32(240, 190, 80, 255)
+                                                        : IM_COL32(170, 175, 185, 255));
+        ImGui::TextUnformatted(line);
+        ImGui::PopStyleColor();
+        ImGui::End();
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(3);
+    }
+}
+
+}  // namespace game

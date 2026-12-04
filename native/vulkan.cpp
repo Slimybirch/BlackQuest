@@ -80,7 +80,8 @@ int VrSilencerIcon();  // vr_silencer.cpp: -1 hidden, 0 dark (none in the invent
 uint64_t VrStockKey(uint32_t address);  // vr_gun.cpp: a stock bake's key, the texture's address and the held gun
 void VrStockBakeStart(uint64_t key, std::vector<uint8_t> tex, uint32_t pitch, uint32_t tw, uint32_t th);
 int VrStockBakeTake(uint64_t key, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h);
-void VrHudWanted(bool& card, bool& tip);  // vr_totest.cpp: the checklist's card, the off hand's hint, this frame
+void VrHudWanted(bool& card, bool& tip);
+bool VrTagsWanted();  // vr_tags.cpp: the partners' name tags this frame (placed for xr's EndFrame)  // vr_totest.cpp: the checklist's card, the off hand's hint, this frame
 void VrTotestCardPass(bool on);   // the imgui frame being drawn is the card's
 bool VrStockShell();  // the extra mesh is the held shotgun's shell (drawn in the hand too)
 bool VrGrenadeInHand();  // vr_grenade.cpp: a hand grenade held (the extra mesh is it)
@@ -5139,8 +5140,15 @@ void VulkanBackend::Present(const Surface& front) {
         }
         // the test checklist's card (the screen's swapchain in play, its corner on a quad at the left wrist)
         bool want_card = false, want_tip = false;
-        if (!theater && begun && !app::MenuOpen()) ::game::VrHudWanted(want_card, want_tip);
-        bool card = (want_card || want_tip) && xr::AcquireScreen(xr::kTheater, cidx);
+        bool want_tags = false;
+        if (!theater && begun && !app::MenuOpen()) {
+            ::game::VrHudWanted(want_card, want_tip);
+            want_tags = ::game::VrTagsWanted();
+        } else {
+            xr::SetTags(nullptr, nullptr, 0);
+        }
+        bool card = (want_card || want_tip || want_tags) && xr::AcquireScreen(xr::kTheater, cidx);
+        if (!card) xr::SetTags(nullptr, nullptr, 0);  // nothing drawn to show
         if (card) {
             panel_ = true;
             ::game::VrTotestCardPass(true);

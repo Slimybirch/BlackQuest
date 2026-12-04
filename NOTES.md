@@ -3076,3 +3076,211 @@ the gun hand 0.06.
   blocked as a background start: then the build's notification or opening the app gets there).
   UpdatedReceiver.playWhenBuilt makes the launcher count down when that build ends, however it was opened. An adb
   install opens nothing, unless `dev_restart` is in the app's files folder (taken once): the restart's test.
+
+## 2026-12-04: the partner's body: its gun, name tags (and what the hands and the model need)
+
+- **The gun.** A new packet kVrBody (after kVrAim; an old copy passes over a type it doesn't know): the weapon type's
+  name in the hand (player+0x29C -> weapon+0xE8 entry -> name, as coop_shots names a shot's) and both grips in the
+  world (VrHandWorld). kVrAim's copy was one global for every partner: now Participant::vr (and ::body).
+  An ally's gun model: 0x1DA4F0 (the character init) calls 0x1C5CD0 (ebx the character; name lo, hi; ret 8), which
+  joins the name with 0xE69A1DD748000000 by 0xC09F0 and finds it with 0x1F83E0 (stdcall: [0x2D45D8], lo, hi), then
+  sets [char+0x258]+0xC, +0x3A5, +0x3AC. Calling it on the body swaps the drawn gun only (its weapon, the ally's
+  M4 0001_bg1_asr, stays: its fire is the partner's anyway). Checked first with our own join and find, so a gun the
+  level lacks keeps the last.
+- **Names.** 12 base-40 digits, the first letter the highest: '0'-'9' 3-12, 'a'-'z' 13-38, '_' 39 (bg1_asr =
+  0x5446127AD7970000; the suffix is "_lod"). 0xC09F0 (with __aullrem 0xA30B0, __aulldiv 0xA3380 and the powers of
+  40 at 0x28B578): b goes after a's last letter (a + b / 40^letters of a). A prefix like 0001_ isn't part of the hash.
+- **Which guns each level has** (its stg_0001/guns.bin, the _lod names): 00 ak1 asr bns hvy pst rpg shg smg snr;
+  01 + gk1, no pst; 03 asr bns grl hvy mgn p90 pst rpg shg smg; 04 asr bns gk1 hvy m16 mgn mp1 rpg shg smg;
+  05 ak1 asr bns grl hvy pst rpg shg smg snr; 06 ak1 asr bns hvy rm1 rpg sm3 smg snr; 07 asr bns grl hvy m16 pst
+  rm1 rpg sm3 smg snr; 08 asr bns gk1 hvy mgn mp1 rm1 rpg sm3 smg snr. The gold guns (ak5 as5 hv5 ps5 sh5 sm5 sn5)
+  have none: shown as the plain ones.
+- **Mission one's soldier** is type 1E (the log's "body made, type 1E" in mission 1). Character type definitions are
+  found by name (0x288A10 + type*8) in the level's resources ([pool+0x8528]+0x24, 0x1C4C30), its model by the
+  definition's +0/+4 in [+0x20]. 1E (B3628000:53B11252) is in StLevel.bin of levels 00, 04, 06, 07 only; 25
+  (80000000:B875C7A2) in most, some in their StUnitNN.bin (a unit streams its types). Every mission having 1E means
+  loading it from level 00's StLevel.bin: not started.
+- **The skeleton** (every soldier's, from StLevel.bin's names): World, GAME_RIG, Root, LowerSpine, MidSpine,
+  UpperSpine, NeckBase, Clav_lt, Shoulder_lt, Elbow_lt, Wrist_lt, Clav_rt, Shoulder_rt, Elbow_rt, Wrist_rt, Neck,
+  Head, UpperLeg_lt, Knee_lt, Ankle_lt, Toe_lt, UpperLeg_rt, Knee_rt, Ankle_rt. The real hands' posing needs where
+  an ally's bone matrices are made (or its draw on the render thread), not found yet.
+- **Name tags** (vr_tags.cpp): coop::GatherTags (game thread, each frame) puts each partner in this level over its
+  eye +0.32 m (its feet +0.6 m when down), eased as the flat marker; the render thread takes them to local space
+  (VrWorldToLocal), draws each a 640x128 strip at (800, i*144) of the screen swapchain in the card's pass, and
+  xr.cpp shows it on a quad there, turned to the head, 0.075 x the distance wide (0.22-4 m). No depth: seen
+  through walls.
+- Level files on the disc: scratchpad tools isolist.py, isoscan.py (find 8-byte names in files), gunlods.py.
+
+## 2026-12-04: the elbows near the chest
+
+- User: the own arms' elbows moved around with the hands close to the chest. VrPoseArms' elbow way was the hand's
+  forearm hint plus 0.15 of a fixed down-and-out, made square to the shoulder-to-wrist line: folded, the hint runs
+  back along that line and what's left of it swings with any turn of the wrist. Now each way (the hand's, the
+  body's down-and-out, plain out) is made square on its own and weighted by how square it was; the hand's counts
+  from 0 at 0.22 m shoulder-to-wrist to full (1.6x) at 0.42 m; plain out fills in where down runs along the line
+  (a hand under the shoulder). Then eased by time, 70 ms (kElbowNear/Far/HandWeight/EaseMs). dev_elbowlog still logs it.
+
+## 2026-12-04: an ally's bones, and posing them (the partner's arms' groundwork)
+
+- **Where they're made** (read from the recompiled code): the character update 0x1F08D0 calls the animation update
+  **0x1801B0** (eax the controller [char+0x328], whose [+0] is the character; dt, defer; ret 8; its only caller).
+  It evaluates the blend tree (0x92190, pose = [ctl+0x54]) -> 0x91EB0, which flips the pose's double buffer
+  (**[pose+0x50]** = [pose+0x54], or [pose+0x54] + count*64) and builds the hierarchy in **0x97410(pose, locals)**
+  (cdecl): 4x4 row-vector matrices (rows x y z, row 3 the place), **model space** (bone 0 the scale [pose+0x60],
+  1.0 for soldiers), bone = local x parent (0x9C940(a, b, out, 4) = b x a). The skeleton: [[pose+4]+0x1C] +
+  16 * short [pose+8]: count +0, entries +4 (8 bytes a bone: parent int, flags byte). After that, in the same
+  update, 0x16DA0 places the controller's eight attachments ([ctl+0x30..0x4C], bone numbers in [ctl+0x50]+8..)
+  from the bones by 0x96760 (pose, bone, out: a locator x bone); the draw uses the bones as they are.
+- **Model to world**: the character's matrix at **char+0x70** (rows x, y, z at +0x70/+0x80/+0x90, the place
+  +0xA0, the yaw in degrees at +0xAC; row z = (sin yaw, 0, cos yaw)). Logged for allies and enemies.
+- **The hook** (no recompile, src/game/vr_ally_arms.cpp): sub_001801B0 wrapped to know whose controller is
+  updating; sub_00097410 wrapped: after it returns, when the pose is [ctl+0x54], the bones in [pose+0x50] are that
+  character's, just made, and may be overwritten (once per evaluation; a deferred update keeps last frame's,
+  already posed). The gun follows the posed hand (the locators come after).
+- **Bone order** (logged, the same for allies and enemies in mission 1): 25 bones, parents
+  `-1 0 1 1 1 2 3 4 5 6 7 8 9 10 11 14 14 14 15 16 17 19 20 21 22`: parents first, a level at a time, **not** the
+  order of StLevel.bin's names. Named from the positions (model +y up, +z forward, **+x the left**; the hand on
+  the grip is the right, the left reaches 0.3 m further to the fore-end, the left leg forward):
+  0 World, 1 Root, 2 LowerSpine, 3/4 UpperLeg rt/lt, 5 MidSpine, 6/7 Knee rt/lt, 8 UpperSpine, 9/10 Ankle rt/lt,
+  11 a fourth spine bone (one more than the disc's 24 names), 12/13 Toe rt/lt, 14 NeckBase, 15 Neck,
+  16/17 Clav rt/lt, 18 Head, **19/20 Shoulder rt/lt, 21/22 Elbow rt/lt, 23/24 Wrist rt/lt**.
+- **Proof on the headset** (dev_allyarms with dev_autostart, dev_mission 0): every ally posed (~680 poses / 5 s),
+  0 skeletons refused. Empty file: the right upper arm turned straight up about the shoulder (bones 19 and down),
+  the left forearm 90 degrees more bent at the elbow; "raise" / "bend" for the right arm alone. The test keeps the
+  first ally 2.5 m ahead of the player's eye facing it (teleport 0x1CCCA0 after each update) so a headset on the
+  desk sees it. Screens (scratchpad arms/pin1, pin3): the squad mate's right arm up by the helmet; in pin3 the
+  rifle is up in the raised hand. Characters' 0xC4 == 2 the player; allies team 0 ([char+0x39C]).
+- Next for the partner's hands: the hand's world place -> model (minus +0xA0, times the transpose of the rows at
+  +0x70), then a two-bone IK on 19-21-23 (and 20-22-24) by turning the bones in place as the test's Turn does
+  (each bone and what's under it, about its joint), the wrist's rows set to the controller's turn; only the body
+  (coop_npcs IsBody) in the 0x97410 wrapper. Not checked: whether the rifle always rides the right hand (pin1 shows
+  it low with the right arm up: maybe the left hand's locator in some clips).
+
+## 2026-12-04: the partner's arms to its real hands
+
+- kVrBody now carries each hand's grip point from the sender's feet (world axes; world minus player+0xA0) and its
+  controller's pointing way (-z) and top (+y) in the world (vr_gun.cpp VrHandFrameWorld: HandInCamera's AC, the gun
+  hand's with the gun angle option, through CamToWorld). From the feet so the hands sit on the body where it is
+  drawn (eased), not where the last state put the partner.
+- vr_ally_arms.cpp: 0x1801B0's wrapper always notes whose bones 0x97410 makes; after 0x97410, a partner's body
+  (coop::npcs::BodyOf) gets PartnerArms: the hand into model space (the char's rows at +0x70/+0x80/+0x90,
+  transposed; its feet the origin), eased 50 ms; the wrist's target kGripToWrist 0.07 m behind the grip along the
+  hand's line (the controller's way 35 deg down toward its underside, kHandDown); two bones, the elbow's way as the
+  own arms' (down and out, plain out under the shoulder, the hand's forearm line counted from 0.22 to 0.42 m, eased
+  70 ms); upper arm then forearm turned with their children (Turn), then the hand's x row (along the hand) onto
+  that line, at most 75 deg off the forearm. The hand's roll is the animation's, carried. A hand not heard from in
+  500 ms (or a flat partner) is left to the game's animation.
+
+## 2026-12-04: last night's partner drop, and logging for the next one
+
+- The host's logs only (the partner's stayed on its headset). 23:01 session: the partner joined (its load 1) at
+  130.9 s; its game loaded the level again at 279.6 (load 2), 290.4 (3) and 315.3 (4), seen as "sending mission
+  progress ... to load N" (the host sends it to a partner whose state says joining 2). Its body was never let go
+  (no "body let go", released only at the host's quit, npc~ s4 ...C0FFEE01): its packets never stopped 8 s while
+  the host played (it paused from 284.9). No "partner left" (no Bye) in either session. No down was seen: its
+  death, if that's what it was, wasn't held, so the game's retry reloaded it. Cause not in the host's log.
+- Now logged (coop.cpp, coop_world.cpp): each partner's state change (load, level, in play, ready, in mission,
+  joining, down, its feet); a partner silent 1.5 s and heard again; the host's timeout of a partner (5 s); a partner's
+  new session (its game restarted or it rejoined); the joining copy's reason to load the host's mission again (the
+  host's load, and here: ready, level, difficulty, stage, variant, ammo, in the level state, attached load) and the
+  load it asked for; every level load here. Rescue placements were logged already ("get me out of here: put at").
+
+## 2026-12-04: the walther's and uzi's odd finger
+
+- User: both off hands good, but the walther's middle finger mangled, the uzi's little finger. Their game left hands
+  aren't real poses, and CurlFingers only bends about the knuckle line, so a twist or splay the game left stays.
+  LayOddFinger (vr_gun.cpp, borrowed hands only: SMG SM5 SNR SN5, before the curl): of middle/ring/little, each
+  finger's bones' turn angle against the other two's, averaged; the farthest, if over 25 deg, is laid with the
+  nearest one's turns, put on at its own knuckle (where the hand has it) and joints. Logs once per gun: "off hand's
+  fingers apart: middle, ring, little deg; X laid as Y".
+- FindFingers: middle to little ordered by distance from the index's root (was from the thumb's: the walther's
+  middle and ring came swapped, "middle 39, ring 30"; harmless to the curl, all three close together, but wrong).
+
+## 2026-12-04: the partner's drop at 23:22 (its saved log on the headset)
+
+- logs/coop_20261203_232253_SLIMYBIRCH.log is the 23:01 session saved again at 1301 s (missed before: only the 294 s
+  save had been read). The partner's body was let go at 1261.2 s (gone 3 s: its last packets about 1258). Just
+  before, 1254.7-1255.5 s, this copy sent ~60 props broken (k3, "now -1") in 0.7 s, a burst nothing else in the
+  session comes near; the user's "a bullet hit next to him and the game crashed" fits. After it, the host went down
+  alone (1281.5) and the mission failed. Earlier, 616-617 s: "npc 0000000000000000 hurt by partner 1's body" eight
+  times (a victim with no spawner name), worth a look.
+- Guess (no partner log): the joining copy played all ~60 at once in one tick (TickOne applied the whole g_props
+  queue), each ApplyProp a hit through the game's own damage (debris, effects, sound, a barrel's blast): a pool
+  full (as the behaviour slots' crash of 0x189A23) seems likeliest. Now kPropsPerTick 6 a logic tick, the rest the
+  next ticks, and 20+ waiting logged ("prop changes of the partner's to play").
+
+## 2026-12-04: the shotguns' shell held as the game's loading picture
+
+- User (a picture of the game's own hand loading the 870, to match): the shell upright out of the pinch, red end up,
+  the brass between the thumb's pad and the index finger's tip, leaning toward the gun, the other three fingers
+  closed. Was along the fingers (the controller's way). Now its axis is the controller's top leaned kShellLean 20 deg
+  toward its way (vr_gun.cpp VrHeldMag, vr_reload.cpp HeldMagOf via VrShellLean), its front a quarter turn on (a
+  rotation: (fl, ul) -> (ul, -fl) at no lean, not a mirror of the mesh). The pinch's curls: thumb 0.8, index 0.75,
+  middle 0.9, ring 0.95, little 1.0 (were 0.85 0.7 0.35 0.4 0.45). The pinch point stays the thumb's and index's last
+  joints' middle, measured as drawn. A shell loads anywhere in the 8 cm ball at the port, whatever its angle.
+- Not checked against the picture in the headset (no install yet): kShellLean and the curls are the dials.
+- Headset run (dev_autostart, dev_mission 0, dev_give_SHG, dev_fakehands, dev_maghand, dev_autofire, dev_bright;
+  the headset face up on the desk): dev_maghand now also puts a shotgun's shell in the hand from the reserve while
+  the gun has room, and never lets it go in (dist 1). The SPAS's arms give no finger chains: it borrows the
+  pistol's (same rig). First shot: the shell upright, but the thumb stood straight up (CurlFingers bends the thumb
+  about the knuckle line, which doesn't carry it across the palm) and the brass over the knuckles. Now PinchThumb:
+  after the curl, the whole thumb turned about its root till its tip points at the index's tip, kPinchGap 1.9 cm
+  short; kPinchIn 0.017 -> 0.006. Second shot: the thumb over, the shell deeper (from behind, only a sliver shows).
+  Not seen from the front: the desk headset sees the back of the hand.
+- Turned views (dev_fakeleft_0_90, 0_-90, 90_0): pointing left showed the held shell floating a fist's length off,
+  lying along the pointing way: the shotguns' measured "up" is across the shell (2.3 cm, the log's "magazine bone
+  114 ... up 0 0.98 -0.19, top 0.011 bottom -0.012"); its length is the mesh's z, the frame's front. So a pinched
+  shell's front is now its line (upright, kShellLean toward the way), up square to it, the middle kPinchIn 1.5 cm up
+  the line from the pinch. After that the shell no longer floats, but from the desk camera (face up) it shows in none
+  of the three turns while the log has it held (its middle 7.2 cm from the grip, 1.5 from the pinch): likely behind
+  the fist from below. To see in the headset.
+- dev_fakeleft_near (vr_gun.cpp HandPose): the fake left hand 30 cm ahead in the view's middle, the gun hand 30 cm to
+  the right; with dev_fakeleft_0_90 (pointing right, as the user's picture) and dev_hidearms. Seen so: laid on the
+  front the shell lay flat under the fist, so its length is the frame's up after all (back to up = the upright
+  line, the middle kPinchIn along it). Then upright and red end up, but drawn ~12 cm to the right, by the gun, while
+  the log puts its middle 7.2 cm from the grip (1.5 from the pinch) and 0.40 m from the shell bone's place. Open:
+  where the drawn shell's pivot is against the measured middle (bone 114's 84 vertices: middle 0 -0.054 0.149, up
+  0 0.98 -0.19, 2.3 cm top to bottom: maybe not the whole shell) or another frame mismatch.
+- Found (the held part's box logged in the left controller's axes, dev_fakehands): the SPAS's shell (bone 114,
+  mesh 5156) is 4.8 cm long on the mesh's z, 1.5 across (box x -0.007..0.007, y -0.062..-0.046, z 0.129..0.177), and
+  it was drawn with the parts table's middle on the pinch (its measured shape not in use for the well), the real
+  shell 10 cm behind the pinch (mid 0 0.070 0.073 against the pinch 0.023 0.043 -0.032). g_held_mid_m: the measured
+  middle, used only by HandMag for a pinched shell (the well and the loading ball keep the table's, the user's
+  "the open pump takes shells properly"). Now mid 0.023 0.057 -0.037, its length up and leaning forward, red end up
+  above the thumb (the user's picture's hold, screenshot from dev_fakeleft_near + 0_90).
+
+## 2026-12-04: the first tip's A, and the partner's pistol hold
+
+- User: mission 1's first tip, cleared with A, dropped the magazine. The guard (A while VrLogicStopped is the
+  game's) needs this tick to see the press during the pause; the game can take it and play on in the same frame.
+  Now vr_body's VrLogicTick records when the logic comes back after a gap over 100 ms (g_resumed_ms,
+  VrSinceResumeMs), and vr_reload ignores an A press starting within 600 ms of that, or of its own last paused
+  tick ("A as play came back from a pause, left to the game").
+- User: the partner holding a pistol like a pistol. An ally's hold comes from its weapon's type, and the body kept
+  the ally's M4 (only its model swapped). Now BodyTick sets BodyState::weapon to the partner's pistol (bg1_pst,
+  gk1, gk5, mgn, mg5; gold to plain) when this level has its third person model, and the body is released and made
+  again with it (MakeBody's weapon arguments) when the partner goes between a pistol and a long gun; long guns keep
+  the ally's M4 with the model swapped. Not run with a partner.
+
+## 2026-12-04: pistols on the reticle, melee without the game's swing, the ARMS option
+
+- Pistols (PST PS5 GK1 GK5 MGN MG5; user: hit the reticle, out of the barrel; hardly any scatter one-handed, none
+  two-handed): the game tilts its gun model a few degrees toward its crosshair, so the hand's -z ran beside the drawn
+  barrel. VrReticleTick maps the muzzle with its axes (VrGunMap(m, true)) and keeps the barrel's way in the hand's
+  axes (g_ret_dir, used only near the hand's -z); VrReticle and the line test use it; VrAimShot fires a pistol down
+  the mapped muzzle's +z (m[8..10]). Scatter: kPistolOneHand 0.15 of the game's, 0 with the off hand on it.
+- Melee (user: either hand, none of the game's swing, the hit and sound as the action's made; the speed needed is
+  fine): either hand's swing already pressed B. Now vr_gun.cpp VrPoseArms holds the game's arm bones as they were
+  the frame before the swing while VrMeleeHidden (the off hand no longer lets go), and hooks.cpp FastMelee runs the
+  gun's melee clip (weapon state 0x1B..0x1D) kMeleeFast 4x: its time (+0x14) moved on before the update, the time
+  before (+0x18) kept, so the clip's events between still fire (as SkipInspection's both-times write shows the update
+  fires them from +0x18 to +0x14). The hit is still the game's own, its timing a quarter of the swing's. Not run:
+  the automatic check (dev_automelee) was stopped; the log line "weapons: melee clip ... time a -> b" shows it working.
+- ARMS (VR settings > HANDS, vr_arms): FULL; SHORT: each forearm bone squeezed along the forearm's line to
+  kShortFore 0.5 of its length from the wrist (girth kept), the upper arm collapsed onto that end; HANDS ONLY: as
+  dev_hidearms (upper arm and forearms collapsed at the wrist).
+- (correction, same day) the clip-time move in 0x17B130's wrapper did nothing ("time X -> X": both times equal there,
+  the update keeps its own) and is gone. Now vr_ally_arms.cpp's 0x1801B0 wrapper (FastMelee) scales the update's time
+  step (its first argument) kMeleeFast 4x for the player's controller while its gun is in states 0x1B..0x1D, so the
+  clip's events in each longer step (the hit, the sound) fire as the game fires them. Headset run (dev_automelee,
+  dev_autofire, dev_fakehands): state 1C (the wind-up to the hit) 30 ms, was 162 ms; PST shots "x0.15" one-handed.

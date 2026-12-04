@@ -132,6 +132,9 @@ struct BodyState {
     uint32_t character = 0, source = 0, sub = 0;
     uint64_t tried = 0, seen = 0;
     float direction[3] = {0, 0, 1}, rate = 0;
+    uint64_t gun = 0;  // blackquest: the weapon name its gun model was last asked for (0: the ally's own)
+    uint64_t weapon = 0;  // the weapon to make it with (0: the ally's rifle), and whether it was made with a pistol
+    bool pistol = false;
 };
 std::array<BodyState, coop::kMaxPlayers> g_body_states;
 BodyState& CurrentBody() { return g_body_states[coop::CurrentPartner()]; }
@@ -253,16 +256,99 @@ void MakeBody(X86Context& ctx, const float feet[3]) {
                                                     hle::stack, hle::stack, hle::stack});
     // the arguments 0x1B29D0 gives it, its weapon's name included
     uint32_t ctl = hle::Call(ctx, kMakeCharacter, kMakeMap,
-                             {g_body_src, ai + kAiCounter, type, 1, 0, 0, g_body_sub, 0xD7970000, 0x5446127A, 0, 0, 0,
+                             {g_body_src, ai + kAiCounter, type, 1, 0, 0, g_body_sub,
+                              CurrentBody().weapon ? uint32_t(CurrentBody().weapon) : 0xD7970000u,
+                              CurrentBody().weapon ? uint32_t(CurrentBody().weapon >> 32) : 0x5446127Au, 0, 0, 0,
                               0xFFFFFFFF, 0});
     uint32_t ch = ctl ? R32(ctl + kControlChar) : 0;
     if (!ch) return;
     G<float>(ch + kCharHealth) = 3.4028235e38f;  // as 0x1B29D0 leaves an ally (0x2B2A39)
     W32(ch + kCharTeam, 0);
     g_body = ch;
+    CurrentBody().gun = 0;  // its gun model is the ally's until the partner's is shown
+    CurrentBody().pistol = CurrentBody().weapon != 0;
     g_count.bodies++;
     LOGR("coop: the partner's body %08X made, type %02X, at %.1f %.1f %.1f", ch, type, double(feet[0]),
          double(feet[1]), double(feet[2]));
+}
+
+// blackquest (user 2026-12-04): the body shows the gun in the partner's hand. An ally's gun model is the weapon's name
+// joined with a suffix (0x1DA8B2 -> 0x1C5CD0: name + 0xE69A1DD748000000 by 0xC09F0, found by 0x1F83E0 in the level's
+// resources), set on the character without touching its weapon (its fire is the partner's, replayed by coop_shots).
+// a gun this level has no third person model for keeps the last one shown
+constexpr uint32_t kResources = 0x2D45D8;
+constexpr uint32_t kFindResource = 0x1F83E0;  // stdcall (resources, name lo, name hi): 0 when the level has none
+constexpr uint32_t kShowGun = 0x1C5CD0;       // ebx the character; name lo, hi; ret 8
+constexpr uint64_t kThirdPerson = 0xE69A1DD748000000ull;
+
+// 0xC09F0: names are 12 base-40 letters, the first the highest digit; b goes after a's last letter
+uint64_t JoinNames(uint64_t a, uint64_t b) {
+    int empty = 0;  // a's unused letters at the low end
+    for (uint64_t p = 40; empty < 12 && a % p == 0; empty++) p = empty < 11 ? p * 40 : p;
+    if (empty == 0) return a;
+    if (empty == 12) return b;
+    uint64_t d = 1;
+    for (int k = 0; k < 12 - empty; k++) d *= 40;
+    return a + b / d;
+}
+
+// a name as the game packs it: '0'-'9' 3-12, 'a'-'z' 13-38, '_' 39 (read off bg1_pst, bg1_asr and the suffix _lod)
+constexpr uint64_t PackName(const char* t) {
+    uint64_t n = 0, p = 1;
+    for (int k = 0; k < 11; k++) p *= 40;
+    for (int k = 0; k < 12 && t[k]; k++, p /= 40) {
+        char c = t[k];
+        uint64_t d = c >= '0' && c <= '9' ? uint64_t(c - '0' + 3) : c >= 'a' && c <= 'z' ? uint64_t(c - 'a' + 13) : 39;
+        n += d * p;
+    }
+    return n;
+}
+static_assert(PackName("bg1_asr") == 0x5446127AD7970000ull && PackName("_lod") == kThirdPerson);
+// the gold guns (weapon variant) have no third person model of their own in any level's guns.bin: the plain one's
+constexpr struct { uint64_t gold, plain; } kGoldGuns[] = {
+    {PackName("bg1_ak5"), PackName("bg1_ak1")}, {PackName("bg1_as5"), PackName("bg1_asr")},
+    {PackName("bg1_hv5"), PackName("bg1_hvy")}, {PackName("bg1_ps5"), PackName("bg1_pst")},
+    {PackName("bg1_sh5"), PackName("bg1_shg")}, {PackName("bg1_sm5"), PackName("bg1_smg")},
+    {PackName("bg1_sn5"), PackName("bg1_snr")}};
+
+uint64_t Plain(uint64_t name) {
+    for (const auto& g : kGoldGuns)
+        if (name == g.gold) return g.plain;
+    return name;
+}
+// this level has the gun's third person model
+bool HasThirdPerson(X86Context& ctx, uint64_t name) {
+    uint64_t model = JoinNames(name, kThirdPerson);
+    static constexpr hle::Map kFindMap = hle::Make({hle::stack, hle::stack, hle::stack});
+    uint32_t resources = R32(kResources);
+    return resources && hle::Call(ctx, kFindResource, kFindMap, {resources, uint32_t(model), uint32_t(model >> 32)});
+}
+// (user 2026-12-04: a pistol held like a pistol) an ally holds its gun as its weapon's type says, not as the model
+// shown: with a pistol in the partner's hand the body is made with that pistol (the beretta, glock, magnum; the gold
+// beretta as the plain), and made again when the partner goes between a pistol and a long gun
+constexpr uint64_t kPistols[] = {PackName("bg1_pst"), PackName("bg1_gk1"), PackName("bg1_gk5"), PackName("bg1_mgn"),
+                                 PackName("bg1_mg5")};
+bool IsPistol(uint64_t name) {
+    for (uint64_t p : kPistols)
+        if (name == p) return true;
+    return false;
+}
+
+void ShowPartnerGun(X86Context& ctx) {
+    uint32_t lo, hi;
+    if (!coop::PartnerWeapon(lo, hi)) return;
+    uint64_t name = uint64_t(lo) | uint64_t(hi) << 32;
+    BodyState& b = CurrentBody();
+    if (name == b.gun) return;
+    b.gun = name;
+    name = Plain(name), lo = uint32_t(name), hi = uint32_t(name >> 32);
+    if (!HasThirdPerson(ctx, name)) {
+        LOGR("coop: the partner's gun %08X:%08X has no third person model in this level", hi, lo);
+        return;
+    }
+    static constexpr hle::Map kShowMap = hle::Make({hle::ebx, hle::stack, hle::stack});
+    hle::Call(ctx, kShowGun, kShowMap, {g_body, lo, hi});
+    LOGR("coop: the partner's body holds %08X:%08X", hi, lo);
 }
 
 void ReleaseBody(X86Context& ctx) {
@@ -328,6 +414,24 @@ void BodyTick(X86Context& ctx) {
         MakeBody(ctx, feet);
     }
     coop::PartnerMotion(g_body_dir, g_body_rate);
+    {
+        // a pistol in the partner's hand: the body made with it (its hold), again when that changes
+        uint32_t lo, hi;
+        uint64_t want = 0;
+        if (coop::PartnerWeapon(lo, hi)) {
+            uint64_t name = Plain(uint64_t(lo) | uint64_t(hi) << 32);
+            if (IsPistol(name) && HasThirdPerson(ctx, name)) want = name;
+        }
+        BodyState& b = CurrentBody();
+        b.weapon = want;
+        if (BodyAlive() && b.pistol != (want != 0)) {
+            LOGR("coop: the partner's body made again for its %s", want ? "pistol" : "long gun");
+            ReleaseBody(ctx);
+            g_body_tried = 0;  // made again at once
+            MakeBody(ctx, feet);
+        }
+    }
+    if (BodyAlive()) ShowPartnerGun(ctx);
 }
 
 // its state from the host, if the host's latest has it
@@ -408,6 +512,8 @@ void Drive(X86Context& ctx, uint32_t ch, uint32_t ctl, Puppet& pp) {
 }  // namespace
 
 bool IsBody(uint32_t ch) { return BodyIndex(ch) >= 0; }
+
+int BodyOf(uint32_t ch) { return BodyIndex(ch); }
 
 uint32_t Body() { return BodyAlive() ? g_body : 0; }
 

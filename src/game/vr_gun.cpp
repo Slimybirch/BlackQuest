@@ -87,7 +87,12 @@ void VrReloadTick();
 bool VrMagFromHand();
 float VrMagHold();
 float VrRodTilt();
-constexpr float kPinchIn = 0.017f;  // a pinched shell's middle past the pinch along it: its brass in the fingers
+// a pinched shell's middle past the pinch along its length: the brass between the thumb and index finger, the red
+// part standing out of them (2026-12-04: along its length now, its front; before, along its width)
+constexpr float kPinchIn = 0.015f;
+// a pinched shell stands up out of the pinch (the controller's top), leaning this far toward the controller's way
+// (user 2026-12-04, a picture of the game's hand loading a shotgun: upright, its top a little toward the gun)
+constexpr float kShellLean = 20 * 3.14159265f / 180;
 bool VrMagUpright();   // vr_reload.cpp: the held gun's magazine is held upright on the palm (not a shell or round)
 bool VrGunEmpty();     // vr_reload.cpp: no round in the held gun's magazine or chamber
 bool VrTakeSeatPin();  // vr_reload.cpp: a magazine was just seated by hand (once)
@@ -320,9 +325,15 @@ bool HandPose(int h, float* A, float* pos) {
             }
         }
         // dev_fakeleft_low: the left hand down by the hip, off the gun
-        static const bool low = std::filesystem::exists(app::ExeDir() / "dev_fakeleft_low");
-        const float off[2][3] = {{low ? -0.30f : -0.10f, low ? -0.50f : -0.14f, low ? -0.20f : -0.55f},
-                                 {side > 0 ? 0.10f : side < 0 ? -0.40f : 0.03f, -0.10f, side < 0 ? -0.60f : -0.45f}};
+        static const bool low = std::filesystem::exists(app::ExeDir() / "dev_fakeleft_near") ? false
+                                : std::filesystem::exists(app::ExeDir() / "dev_fakeleft_low");
+        // dev_fakeleft_near: the left hand close and in the middle of the view, 30 cm ahead (with dev_fakeleft_<roll>_
+        // <yaw> to turn it, dev_hidearms to clear the forearms): a held shell seen up close (user 2026-12-04)
+        static const bool near_view = std::filesystem::exists(app::ExeDir() / "dev_fakeleft_near");
+        const float off[2][3] = {{near_view ? 0.0f : low ? -0.30f : -0.10f, near_view ? -0.03f : low ? -0.50f : -0.14f,
+                                  near_view ? -0.30f : low ? -0.20f : -0.55f},
+                                 {near_view ? 0.30f : side > 0 ? 0.10f : side < 0 ? -0.40f : 0.03f, -0.10f,
+                                  side < 0 ? -0.60f : -0.45f}};  // (near: the gun hand out of its way, to the right)
         // (pointing right, dev_fakehands_right: the hand to the left and farther, the gun across the view in frame)
         for (int i = 0; i < 3; i++) pos[i] = head[i] + r[i * 3] * off[h][0] + r[i * 3 + 1] * off[h][1] + r[i * 3 + 2] * off[h][2];
         // dev_reload: the left hand where the script puts it (xr::SetDevHands, vr_reload.cpp)
@@ -371,6 +382,13 @@ float SpreadScale(const std::string& code, int mode) {
     if (rifle) return mode == 2 ? 0.25f : mode == 1 ? 0.7f : 1.0f;
     if (code == "MGN" || code == "MG5") return 0.3f;
     return 1.0f;
+}
+// the pistols (user 2026-12-04: hit the reticle, out of their barrels; hardly any scatter one-handed, none two-handed):
+// their shot and reticle along the barrel as drawn (the game tilts its gun model a few degrees toward its crosshair,
+// so the hand's own axis ran beside the barrel), their scatter kPistolOneHand of the game's, none held in both hands
+constexpr float kPistolOneHand = 0.15f;
+bool IsPistolCode(const std::string& c) {
+    return c == "PST" || c == "PS5" || c == "GK1" || c == "GK5" || c == "MGN" || c == "MG5";
 }
 
 // the minimal rotation taking unit a to unit b, row-major
@@ -572,6 +590,10 @@ ArmRig RigOf(const std::string& code, int h) {
 constexpr float kFreeHandRoll = 117.0f * 3.14159265f / 180;
 constexpr int kBone0 = 96 - 36;     // the constant (hardware order) of bone offset 0
 constexpr float kUpperArm = 0.28f;  // shoulder to elbow (the mesh only has the lower half of the upper arm)
+constexpr float kShortFore = 0.5f;  // the ARMS option's SHORT: this much of the forearm, from the wrist
+// the elbow's way (VrPoseArms): the hand's own forearm line counts fully from kElbowFar from the shoulder, not at all
+// by kElbowNear (folded at the chest), at most kElbowHandWeight against the body's down-and-out; eased over this long
+constexpr float kElbowNear = 0.22f, kElbowFar = 0.42f, kElbowHandWeight = 1.6f, kElbowEaseMs = 70.0f;
 constexpr float kShoulderOut = 0.17f, kShoulderDown = 0.24f, kShoulderBack = 0.06f;  // from the head's middle
 
 // affine 3x4, row-major [R | t]
@@ -822,6 +844,11 @@ void FindFingers(const std::string& code, const uint8_t* vb, uint32_t stride, co
         std::sort(rest.begin(), rest.end(), [&](const Finger& x, const Finger& y) {
             return Dist(x.pivot[0], hf.f[0].pivot[0]) < Dist(y.pivot[0], hf.f[0].pivot[0]);
         });
+        // (the index the nearest; then the others by distance from the index's root, in a row along the knuckles:
+        // from the thumb's root the middle and ring are about as far, and the walther's came swapped, 2026-12-04)
+        std::sort(rest.begin() + 1, rest.end(), [&](const Finger& x, const Finger& y) {
+            return Dist(x.pivot[0], rest[0].pivot[0]) < Dist(y.pivot[0], rest[0].pivot[0]);
+        });
         for (int i = 0; i < 4; i++) hf.f[i + 1] = rest[i];
         hf.ok = true;
         out[h] = hf;
@@ -838,6 +865,55 @@ float SignedAngle(const float* a, const float* b, const float* axis) {
     float x[3];
     Cross(a, b, x);
     return std::atan2(x[0] * axis[0] + x[1] * axis[1] + x[2] * axis[2], a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+}
+
+// the borrowed off hands' odd finger (user 2026-12-04: the walther's middle finger mangled, the uzi's little one):
+// their game left hand isn't a real pose (the uzi's clenched and hidden, the walther's turned at the stock), and the
+// curl only bends a finger about the knuckle line, so a finger the game left twisted or splayed stays so. Of the
+// middle, ring and little, the one whose bones turn furthest from the other two's (kOddFinger on average) is laid
+// as the one nearest the others: each bone given that finger's turn, put on at its own joints (the fingers lie side
+// by side in the mesh, so the same turn reads as the same shape). Before the curl, which then bends it as the rest
+float TurnAngle(const Aff& a, const Aff& b) {  // between two bones' turns
+    float tr = 0;
+    for (int i = 0; i < 3; i++)
+        for (int k = 0; k < 3; k++) tr += a.m[k * 4 + i] * b.m[k * 4 + i];
+    return std::acos(std::clamp((tr - 1) / 2, -1.0f, 1.0f));
+}
+constexpr float kOddFinger = 25 * 3.14159265f / 180;
+void LayOddFinger(float (*c)[4], const ArmRig& a, const HandFingers& hf, const std::string& code) {
+    float apart[5] = {};
+    for (int i = 2; i < 5; i++)
+        for (int j = 2; j < 5; j++) {
+            if (i == j) continue;
+            int n = std::min(hf.f[i].n, hf.f[j].n);
+            for (int k = 0; k < n; k++)
+                apart[i] += TurnAngle(Bone(c, hf.f[i].bone[k]), Bone(c, hf.f[j].bone[k])) / float(n * 2);
+        }
+    int best = 2, odd = 2;
+    for (int i = 3; i < 5; i++) {
+        if (apart[i] < apart[best]) best = i;
+        if (apart[i] > apart[odd]) odd = i;
+    }
+    static std::set<std::string> told;
+    if (told.insert(code).second)
+        LOGR("vr arms: %s off hand's fingers apart: middle %.0f, ring %.0f, little %.0f deg; %s laid as %s", code.c_str(),
+             double(apart[2] / kDeg), double(apart[3] / kDeg), double(apart[4] / kDeg),
+             apart[odd] > kOddFinger && odd != best ? (odd == 2 ? "middle" : odd == 3 ? "ring" : "little") : "none",
+             best == 2 ? "middle" : best == 3 ? "ring" : "little");
+    if (odd == best || apart[odd] <= kOddFinger) return;
+    const Finger& from = hf.f[best];
+    const Finger& to = hf.f[odd];
+    Aff hand = Bone(c, a.hand);
+    float at[3];
+    Apply(hand, to.pivot[0], at);  // its knuckle where the hand has it
+    for (int k = 0; k < to.n; k++) {
+        Aff b = Bone(c, from.bone[std::min(k, from.n - 1)]);
+        if (k > 0) Apply(Bone(c, to.bone[k - 1]), to.pivot[k], at);  // its joint where the bone above now ends
+        float p[3];
+        Apply(b, to.pivot[k], p);
+        for (int i = 0; i < 3; i++) b.m[i * 4 + 3] += at[i] - p[i];
+        SetBone(c, to.bone[k], b);
+    }
 }
 
 // one hand's fingers curled in G (before the hand is moved): curl 0 open .. 1 closed per finger (thumb: down)
@@ -922,6 +998,41 @@ void CurlFingers(float (*c)[4], const ArmRig& a, const HandFingers& hf, const fl
             std::memcpy(prev, d, sizeof(d));
         }
     }
+}
+
+// a shell pinched (user 2026-12-04, the game's loading picture: the thumb's pad pressed on the shell, against the
+// index finger's tip): after the curl the thumb, whole, turned about its root till its tip points at the index
+// finger's tip, short of it by the shell's width. Aimed, not bent by an axis: the thumb's flex axis is the knuckle
+// line's, which doesn't carry it across the palm (its curl left it standing up, the run's screenshot)
+constexpr float kPinchGap = 0.019f;    // the shell's width between the tips
+constexpr float kFingerTip = 0.022f;   // a last joint to its tip, along the bone
+void PinchThumb(float (*c)[4], const HandFingers& hf) {
+    const Finger &th = hf.f[0], &ix = hf.f[1];
+    if (th.n < 1 || ix.n < 1) return;
+    auto tip = [&](const Finger& f, float* o) {
+        float m[3];
+        for (int j = 0; j < 3; j++) m[j] = f.pivot[f.n - 1][j] + f.dir[f.n - 1][j] * kFingerTip;
+        Apply(Bone(c, f.bone[f.n - 1]), m, o);
+    };
+    float root[3], t[3], i[3];
+    Apply(Bone(c, th.bone[0]), th.pivot[0], root);
+    tip(th, t);
+    tip(ix, i);
+    float a[3] = {t[0] - root[0], t[1] - root[1], t[2] - root[2]}, b[3] = {i[0] - root[0], i[1] - root[1], i[2] - root[2]};
+    float lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    Normalize(a);
+    Normalize(b);
+    float axis[3];
+    Cross(a, b, axis);
+    float sn = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (sn < 1e-4f || lb < 1e-3f) return;
+    for (float& v : axis) v /= sn;
+    float angle = std::atan2(sn, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) - std::atan2(kPinchGap, lb);
+    if (angle <= 0) return;
+    float R[9];
+    AxisAngle(axis, angle, R);
+    Aff turn = Pivot(R, root, root);
+    for (int k = 0; k < th.n; k++) SetBone(c, th.bone[k], Compose(turn, Bone(c, th.bone[k])));
 }
 
 }  // namespace
@@ -1067,6 +1178,20 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         code = g_code;
     }
     const ArmRig rig[2] = {RigOf(code, 0), RigOf(code, 1)};
+    {
+        // a melee (user 2026-12-04: none of the game's swing to be seen, the off hand letting go in it): the game's
+        // arms as they were the frame before the swing, while it plays (the hit and its sound are still the game's)
+        static float held[132][4];
+        static bool have = false;
+        static std::string held_code;
+        if (held_code != code) have = false, held_code = code;
+        if (VrMeleeHidden()) {
+            if (have) std::memcpy(c[kBone0], held, sizeof(held));
+        } else {
+            std::memcpy(held, c[kBone0], sizeof(held));
+            have = true;
+        }
+    }
     // dev_lefthand: the game's left hand on each gun, relative to the gun's root (once a gun, 2 s after it's out)
     if (std::filesystem::exists(app::ExeDir() / "dev_lefthand")) {
         static std::map<std::string, int64_t> first;
@@ -1368,7 +1493,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
                 float want[5] = {th, idx, g, g, g};
                 if (held) std::fill(want, want + 5, 1.0f);
                 if (pinch) {
-                    const float p[5] = {0.85f, 0.7f, 0.35f, 0.4f, 0.45f};
+                    // (user 2026-12-04, the picture: the thumb's pad and the index finger's tip on the shell's brass,
+                    // the other three closed into the fist under it; was 0.35-0.45, loosely curled)
+                    const float p[5] = {0.8f, 0.75f, 0.9f, 0.95f, 1.0f};
                     std::copy(p, p + 5, want);
                 }
                 if ((h == 0 && VrMagInHand() && VrShellGun() && VrLauncherRoot() >= 0) || (h == 1 && VrGrenadeInHand())) {
@@ -1389,7 +1516,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
                 // (the walther gripped: its own hand again, 2026-12-02: its pose's curl; free, the pistol's pose: the mesh's)
                 // (gripped: the M16's on its root again, 2026-12-02 late: the mesh's curl too)
                 const bool borrowed = h == 0 && (code == "SMG" || code == "SM5" || code == "SNR" || code == "SN5");
+                if (borrowed) LayOddFinger(c, rig[h], found->second[h], code);
                 CurlFingers(c, rig[h], found->second[h], eased[h], held || h == 1, borrowed, code);
+                if (pinch) PinchThumb(c, found->second[h]);
             }
         }
     }
@@ -1482,15 +1611,51 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
             Normalize(fl);
             for (int i = 0; i < 3; i++) hint[i] = w1[i] + fl[i] * L2 - s1[i];  // the straight wrist's elbow, from s1
         }
+        // (user 2026-12-04: the elbows still wandered with the hands near the chest) each way is taken square to the
+        // shoulder-to-wrist line and judged by how much of it is left there. The hand's way: trusted less as the hand
+        // comes in (folded, its forearm line runs back along the arm and a small turn of the wrist swung what was
+        // left of it round) and as little of it stands off the line. The body's: down and out, and plain out where
+        // the hand hangs under the shoulder (down then runs along the line). Then eased, so it can't jump in a frame
+        auto square = [&](const float* v, float* out_v) {
+            float vd = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+            for (int i = 0; i < 3; i++) out_v[i] = v[i] - d[i] * vd;
+            float l = std::sqrt(out_v[0] * out_v[0] + out_v[1] * out_v[1] + out_v[2] * out_v[2]);
+            float v_len = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (l > 1e-5f)
+                for (int i = 0; i < 3; i++) out_v[i] /= l;
+            return v_len > 1e-5f ? l / v_len : 0.0f;  // how square to the line it was: 0 along it, 1 across
+        };
+        float hand_way[3], body_way[3], outward_way[3];
+        float hand_k = square(hint, hand_way);
+        float fixed_k = square(fixed, body_way);
+        const float outward[3] = {a.side, 0, 0.2f};
+        float out_k = square(outward, outward_way);
+        float reach_k = std::clamp((dist - kElbowNear) / (kElbowFar - kElbowNear), 0.0f, 1.0f);
+        float w_hand = kElbowHandWeight * reach_k * std::clamp(hand_k / 0.6f, 0.0f, 1.0f);
         float pole[3];
-        for (int i = 0; i < 3; i++) pole[i] = hint[i] + fixed[i] * 0.15f;
-        float pd = pole[0] * d[0] + pole[1] * d[1] + pole[2] * d[2];
-        for (int i = 0; i < 3; i++) pole[i] -= d[i] * pd;
-        if (pole[0] * pole[0] + pole[1] * pole[1] + pole[2] * pole[2] < 1e-6f) {
-            float fd = fixed[0] * d[0] + fixed[1] * d[1] + fixed[2] * d[2];
-            for (int i = 0; i < 3; i++) pole[i] = fixed[i] - d[i] * fd;
-        }
+        for (int i = 0; i < 3; i++)
+            pole[i] = hand_way[i] * w_hand + body_way[i] * fixed_k + outward_way[i] * out_k * (1 - fixed_k) * 0.8f;
+        if (pole[0] * pole[0] + pole[1] * pole[1] + pole[2] * pole[2] < 1e-6f)
+            for (int i = 0; i < 3; i++) pole[i] = outward_way[i];
         Normalize(pole);
+        {
+            // eased per hand by time (the arms are drawn once an eye: the second draw of a frame doesn't move it)
+            static float last[2][3];
+            static int64_t last_at[2] = {0, 0};
+            int64_t now = SteadyMs();
+            float gap = float(now - last_at[h]);
+            if (last_at[h] && gap < 250) {
+                float k = 1 - std::exp(-gap / kElbowEaseMs);
+                for (int i = 0; i < 3; i++) pole[i] = last[h][i] + (pole[i] - last[h][i]) * k;
+                float pd = pole[0] * d[0] + pole[1] * d[1] + pole[2] * d[2];
+                for (int i = 0; i < 3; i++) pole[i] -= d[i] * pd;
+                if (pole[0] * pole[0] + pole[1] * pole[1] + pole[2] * pole[2] < 1e-6f)
+                    for (int i = 0; i < 3; i++) pole[i] = outward_way[i];
+                Normalize(pole);
+            }
+            std::memcpy(last[h], pole, sizeof last[h]);
+            last_at[h] = now;
+        }
         float e1[3];
         for (int i = 0; i < 3; i++) e1[i] = s1[i] + d[i] * along + pole[i] * out;
         {
@@ -1591,22 +1756,39 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
                  gf[1], gf[2]);
         }
     }
-    // dev_hidearms (by name): the upper arms and forearms shrunk to nothing at the wrists, the hands alone left, to
-    // see a hand on a gun in test shots (user 2026-12-02)
+    // the ARMS option (user 2026-12-04: the forearms trailing the hands looked odd): HANDS ONLY (and dev_hidearms, by
+    // name, for test shots): the upper arms and forearms shrunk to nothing at the wrists; SHORT: each forearm bone
+    // squeezed along the forearm's line to kShortFore of its length from the wrist, the upper arm onto that end
     static const bool hide_arms = std::filesystem::exists(app::ExeDir() / "dev_hidearms");
-    if (hide_arms)
+    const uint32_t arms = hide_arms ? 2 : Opt().vr_arms % 3;
+    if (arms)
         for (int h = 0; h < 2; h++) {
             const ArmRig& a = rig[h];
-            float w[3];
+            float w[3], e[3];
             Apply(Bone(c, a.hand), a.wrist, w);
             Aff z = kIdentityAff;
             for (int i = 0; i < 3; i++) {
                 for (int j = 0; j < 3; j++) z.m[i * 4 + j] = 0;
                 z.m[i * 4 + 3] = w[i];
             }
-            SetBone(c, a.upper, z);
+            if (arms == 2 || a.fore[0] < 0) {
+                SetBone(c, a.upper, z);
+                for (int k = 0; k < 2; k++)
+                    if (a.fore[k] >= 0) SetBone(c, a.fore[k], z);
+                continue;
+            }
+            Apply(Bone(c, a.fore[0]), a.elbow, e);
+            float ax[3] = {e[0] - w[0], e[1] - w[1], e[2] - w[2]};
+            Normalize(ax);
+            // x -> w + (I - (1 - s) ax axᵀ)(x - w): lengths along the forearm cut, its girth kept
+            float S[9];
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++) S[i * 3 + j] = (i == j ? 1.0f : 0.0f) - (1 - kShortFore) * ax[i] * ax[j];
+            Aff squeeze = Pivot(S, w, w);
             for (int k = 0; k < 2; k++)
-                if (a.fore[k] >= 0) SetBone(c, a.fore[k], z);
+                if (a.fore[k] >= 0) SetBone(c, a.fore[k], Compose(squeeze, Bone(c, a.fore[k])));
+            for (int i = 0; i < 3; i++) z.m[i * 4 + 3] = w[i] + (e[i] - w[i]) * kShortFore;
+            SetBone(c, a.upper, z);
         }
     // dev_fakehands: the free off hand's thumb and fingers in its controller's axes (x right, y its top, z back),
     // the wrist to the thumb's last joint and to the middle finger's knuckle: to set its roll by
@@ -1645,6 +1827,7 @@ struct MagShape {
     bool ok = false;
     float mid[3], up[3];
     float top = 0.05f, bottom = -0.05f;  // its farthest vertices from the middle along up (the seating test uses its top)
+    float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};  // its box in the mesh (dev logs)
 };
 std::map<uint64_t, MagShape> g_mag_shapes;  // by index count and bone (render thread)
 
@@ -1723,14 +1906,17 @@ const MagShape& MeasureMag(int bone, const uint8_t* vb, uint32_t stride, uint32_
         for (int j = 0; j < 3; j++) m.up[j] = topm[j] - m.mid[j];
         Normalize(m.up);
         m.top = -1, m.bottom = 1;
+        for (int j = 0; j < 3; j++) m.lo[j] = 1e9f, m.hi[j] = -1e9f;
+        for (auto& q : pts)
+            for (int j = 0; j < 3; j++) m.lo[j] = std::min(m.lo[j], q[j]), m.hi[j] = std::max(m.hi[j], q[j]);
         for (auto& q : pts) {
             float d = (q[0] - m.mid[0]) * m.up[0] + (q[1] - m.mid[1]) * m.up[1] + (q[2] - m.mid[2]) * m.up[2];
             m.top = std::max(m.top, d), m.bottom = std::min(m.bottom, d);
         }
         m.ok = true;
         LOGR("vr reload: magazine bone %d of mesh %u: %zu vertices, middle %.3f %.3f %.3f, up %.2f %.2f %.2f, top %.3f "
-             "bottom %.3f", bone, count, pts.size(), m.mid[0], m.mid[1], m.mid[2], m.up[0], m.up[1], m.up[2], m.top,
-             m.bottom);
+             "bottom %.3f; box %.3f..%.3f %.3f..%.3f %.3f..%.3f", bone, count, pts.size(), m.mid[0], m.mid[1], m.mid[2],
+             m.up[0], m.up[1], m.up[2], m.top, m.bottom, m.lo[0], m.hi[0], m.lo[1], m.hi[1], m.lo[2], m.hi[2]);
     } else {
         LOGR("vr reload: magazine bone %d of mesh %u: only %zu vertices; the table's middle used", bone, count,
              pts.size());
@@ -1740,6 +1926,10 @@ const MagShape& MeasureMag(int bone, const uint8_t* vb, uint32_t stride, uint32_
 
 float g_mag_mid_m[3] = {0, -0.03f, 0.12f};  // the held gun's magazine's middle in its mesh (render thread)
 float g_mag_up_m[3] = {0, 1, 0};            // and its up
+// a held part's own middle as measured from its vertices (the table's middle may not be on it: the SPAS's shell sat
+// 10 cm off the pinch, 2026-12-04, its box logged), for drawing a pinched shell in the hand
+float g_held_mid_m[3] = {0, 0, 0};
+bool g_held_mid_ok = false;
 
 // the camera in the game world (game thread writes each gun frame): rows left, up, at, eye; the floor under the
 // player (eye height over its position: vr_body.cpp's kStance)
@@ -1789,6 +1979,7 @@ constexpr float kRockIn = 15 * 3.14159265f / 180;  // a magazine going in, at it
 // the off hand's magazine in C: its middle, up (the fist's axis, out past the thumb) and front (forward, square to
 // it). The same as vr_reload.cpp's HeldMagOf, from HandPose (so dev_fakehands holds one too)
 float VrPinchIn() { return kPinchIn; }
+float VrShellLean() { return kShellLean; }
 // any thread: a pinched shell's place (the left controller's axes from its grip), while one's pinched
 bool VrPinchAt(float* p) {
     if (!(VrMagInHand() && VrShellGun() && VrLauncherRoot() < 0) || !g_pinch_ok.load(std::memory_order_relaxed))
@@ -1806,8 +1997,13 @@ bool VrHeldMag(float yaw, float pitch, float* mid, float* up, float* front) {
         for (int i = 0; i < 3; i++) rl[i] = ul[i], frl[i] = fl[i];
     float pinch[3];
     const bool pinched = VrPinchAt(pinch);
-    if (pinched)  // a shell: along the fingers, its brass in the pinch (vr_reload.cpp HeldMagOf)
-        for (int i = 0; i < 3; i++) rl[i] = fl[i], frl[i] = ul[i], hp[i] += A[i * 3] * pinch[0] + A[i * 3 + 1] * pinch[1] + A[i * 3 + 2] * pinch[2];
+    if (pinched) {  // a shell: up out of the pinch, its brass in it, leaning toward the gun (vr_reload.cpp HeldMagOf)
+        // (its length is its up: vr_reload.cpp HeldMagOf)
+        float lc = std::cos(kShellLean), ls = std::sin(kShellLean);
+        for (int i = 0; i < 3; i++)
+            rl[i] = lc * ul[i] + ls * fl[i], frl[i] = ls * ul[i] - lc * fl[i],
+            hp[i] += A[i * 3] * pinch[0] + A[i * 3 + 1] * pinch[1] + A[i * 3 + 2] * pinch[2];
+    }
     float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
     float U[9] = {cy, sy * sp, sy * cp, 0, cp, -sp, -sy, cy * sp, cy * cp};
     hp[1] += xr::kEyeRaise + VrViewLift();
@@ -1827,7 +2023,9 @@ Aff HandMag(float yaw, float pitch, const Aff& rest) {
     float mid[3], up[3], front[3], x[3];
     if (!VrHeldMag(yaw, pitch, mid, up, front)) return rest;
     Cross(up, front, x);
-    return Compose(Frame3(x, up, front, mid), Inverse(MagFrame(g_mag_mid_m, g_mag_up_m)));
+    float pinch[3];
+    const bool shell = VrPinchAt(pinch) && g_held_mid_ok;  // a pinched shell: its own middle on the pinch
+    return Compose(Frame3(x, up, front, mid), Inverse(MagFrame(shell ? g_held_mid_m : g_mag_mid_m, g_mag_up_m)));
 }
 
 // a magazine out of the gun (dropped, knocked, thrown): it falls in the world (so it stays where it fell as the
@@ -1892,6 +2090,27 @@ bool VrHandWorld(int hand, float* pos, float* vel) {
     Aff c2w = CamToWorld(cam);
     Apply(c2w, hc, pos);
     RotOf(c2w, vc, vel);
+    return true;
+}
+
+// game thread: a real hand's grip point and its controller's pointing way (-z) and top (+y) in the game's world, for
+// the co-op partner's body (coop.cpp kVrBody); false without tracked hands (no dev stand-in)
+bool VrHandFrameWorld(int hand, float* pos, float* fwd, float* up) {
+    float yaw, pitch, AC[9], hc[3], head[3];
+    xr::Hand h[2];
+    CamSnap cam;
+    {
+        std::lock_guard lock(g_cam_lock);
+        cam = g_cam;
+    }
+    if (!cam.ok || !VrLookAngles(yaw, pitch) || !xr::Hands(h[0], h[1], head) || !h[hand].ok ||
+        !HandInCamera(yaw, pitch, hand, AC, hc, false))
+        return false;
+    Aff c2w = CamToWorld(cam);
+    const float f[3] = {-AC[2], -AC[5], -AC[8]}, u[3] = {AC[1], AC[4], AC[7]};
+    Apply(c2w, hc, pos);
+    RotOf(c2w, f, fwd);
+    RotOf(c2w, u, up);
     return true;
 }
 
@@ -2793,6 +3012,8 @@ bool PoseGunInner(float yaw, float pitch, const float* frame, float (*c)[4], con
     float mid_m[3], up_m[3];
     std::memcpy(mid_m, use ? shape.mid : mag_mid, 12);
     std::memcpy(g_mag_mid_m, mid_m, 12);
+    g_held_mid_ok = shape.ok;
+    if (shape.ok) std::memcpy(g_held_mid_m, shape.mid, 12);
     std::memcpy(up_m, use ? shape.up : mag_up, 12);
     std::memcpy(g_mag_up_m, up_m, 12);
     Aff rest = Compose(D, Bone(c, bone));  // the magazine as the game has it (in the gun), in C
@@ -3648,6 +3869,31 @@ bool VrHandMag(float yaw, float pitch, const float* frame, float (*c)[4]) {
             bool pin = VrPinchAt(pp);
             LOGR("vr gun: the held part's middle %.3f m from its bone's place, %.3f m from the palm; pinch %d %.3f %.3f "
                  "%.3f (ok %d)", std::sqrt(d), std::sqrt(e), int(pin), pp[0], pp[1], pp[2], int(g_pinch_ok.load()));
+            // where the held part's box is drawn, in the left controller's axes from its grip (x right, y up, z back):
+            // its middle (the measured one) and the ends of its box along the mesh's x, y and z, to set against the pinch
+            for (const auto& [key, shape] : g_mag_shapes) {
+                if (int(key & 0xFFFF) != bone || !shape.ok) continue;
+                auto ctl = [&](const float* m, float* o) {
+                    float g[3], cc[3];
+                    Apply(b, m, g);
+                    Apply(D, g, cc);
+                    for (int k = 0; k < 3; k++) {
+                        o[k] = 0;
+                        for (int i = 0; i < 3; i++) o[k] += AC[i * 3 + k] * (cc[i] - hc[i]);
+                    }
+                };
+                float o[7][3], m[3];
+                ctl(shape.mid, o[0]);
+                for (int j = 0; j < 3; j++) {
+                    std::memcpy(m, shape.mid, 12), m[j] = shape.lo[j], ctl(m, o[1 + j * 2]);
+                    std::memcpy(m, shape.mid, 12), m[j] = shape.hi[j], ctl(m, o[2 + j * 2]);
+                }
+                LOGR("vr gun: held part in the left controller: mid %.3f %.3f %.3f; x ends %.3f %.3f %.3f / %.3f %.3f %.3f; "
+                     "y ends %.3f %.3f %.3f / %.3f %.3f %.3f; z ends %.3f %.3f %.3f / %.3f %.3f %.3f (mesh %u)",
+                     o[0][0], o[0][1], o[0][2], o[1][0], o[1][1], o[1][2], o[2][0], o[2][1], o[2][2], o[3][0], o[3][1],
+                     o[3][2], o[4][0], o[4][1], o[4][2], o[5][0], o[5][1], o[5][2], o[6][0], o[6][1], o[6][2],
+                     uint32_t(key >> 16));
+            }
         }
     }
     for (int k = 0; k + 2 < 132; k += 3) SetBone(c, k, k == bone || k == bullets ? b : point);
@@ -4077,13 +4323,25 @@ void VrAimShot(X86Context& ctx) {
                 if (held != lean_code) lean_code = held, lean[0] = lean[1] = 0, lean_n = 0;
                 lean_n = std::min(lean_n + 1, kLeanShots);
                 lean[0] += (sx - lean[0]) / float(lean_n), lean[1] += (sy - lean[1]) / float(lean_n);
-                const float spread = SpreadScale(held, g_fire_mode.load(std::memory_order_relaxed));
+                const bool pistol = IsPistolCode(held);
+                float spread = SpreadScale(held, g_fire_mode.load(std::memory_order_relaxed));
+                if (pistol) spread = VrLeftOnGun() ? 0.0f : kPistolOneHand;
                 sx = (sx - lean[0]) * spread, sy = (sy - lean[1]) * spread;
                 // the hand's barrel, left and up in the world: the camera's own axes turned onto the hand (VrGunAim)
                 float b[3], l[3], u[3];
                 std::memcpy(b, Row(2), 12), std::memcpy(l, Row(0), 12), std::memcpy(u, Row(1), 12);
                 if (VrGunAim(b) && VrGunAim(l) && VrGunAim(u)) {
                     Normalize(b), Normalize(l), Normalize(u);
+                    if (pistol) {
+                        // a pistol: down its barrel as drawn (VrReticleTick's line), its scatter about it
+                        float bm[16];
+                        std::memcpy(bm, m, sizeof(bm));
+                        if (VrGunMap(bm, true)) {
+                            float w[3] = {bm[8], bm[9], bm[10]};
+                            Normalize(w);
+                            if (w[0] * b[0] + w[1] * b[1] + w[2] * b[2] > 0.9f) std::memcpy(b, w, 12);
+                        }
+                    }
                     for (int i = 0; i < 3; i++) d[i] = b[i] + l[i] * sx + u[i] * sy;
                 }
                 Normalize(d);
@@ -4247,6 +4505,7 @@ std::atomic<float> g_ret_range{20.0f};
 // wherever the game's palm sits on the gun)
 std::mutex g_ret_lock;
 float g_ret_off[3] = {0, kReticleUp, 0};
+float g_ret_dir[3] = {0, 0, -1};  // and its way in the hand's axes: the barrel as drawn for a pistol, else the hand's -z
 int64_t g_ret_ms = 0;
 
 // game thread, each tick: the barrel's line (from the gun, kReticleFar out) through the game's line test, the one
@@ -4272,24 +4531,37 @@ void VrReticleTick(X86Context& ctx) {
     }
     uint32_t world = R32(0x2D45D4);
     if (!world) return;
-    float off[3] = {0, kReticleUp, 0};
+    float off[3] = {0, kReticleUp, 0}, way[3] = {0, 0, -1};
     {
-        // the muzzle as drawn (the shot's start: VrAimShot), in the hand's axes
-        float m[16], ml[3];
-        if (Muzzle(ctx, m) && VrGunMap(m, false) && VrWorldToLocal(m + 12, ml)) {
+        // the muzzle as drawn (the shot's start: VrAimShot), in the hand's axes; a pistol's barrel's way too
+        float m[16], ml[3], mf[3];
+        const bool pistol = IsPistolCode(weapons::HeldCode());
+        if (Muzzle(ctx, m) && VrGunMap(m, pistol) && VrWorldToLocal(m + 12, ml)) {
             for (int k = 0; k < 3; k++)
                 off[k] = A[k] * (ml[0] - p[0]) + A[3 + k] * (ml[1] - p[1]) + A[6 + k] * (ml[2] - p[2]);
             // (a muzzle further than a metre from the grip is a frame from before the hand: not used)
             if (off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > 1.0f) off[0] = 0, off[1] = kReticleUp, off[2] = 0;
+            float ahead[3];
+            for (int i = 0; i < 3; i++) ahead[i] = m[12 + i] + m[8 + i];
+            if (pistol && VrWorldToLocal(ahead, mf)) {
+                float w[3];
+                for (int k = 0; k < 3; k++)
+                    w[k] = A[k] * (mf[0] - ml[0]) + A[3 + k] * (mf[1] - ml[1]) + A[6 + k] * (mf[2] - ml[2]);
+                float l = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+                // (taken only near the hand's own way: a frame from before the gun was in the hand is not)
+                if (l > 1e-4f && -w[2] / l > 0.9f)
+                    for (int k = 0; k < 3; k++) way[k] = w[k] / l;
+            }
             std::lock_guard lock(g_ret_lock);
             std::memcpy(g_ret_off, off, sizeof(off));
+            std::memcpy(g_ret_dir, way, sizeof(way));
             g_ret_ms = NowMs();
         }
     }
     float a[3], b[3], wa[3], wb[3];
     for (int i = 0; i < 3; i++) {
         a[i] = p[i] + A[i * 3] * off[0] + A[i * 3 + 1] * off[1] + A[i * 3 + 2] * off[2];
-        b[i] = a[i] - A[i * 3 + 2] * kReticleFar;
+        b[i] = a[i] + (A[i * 3] * way[0] + A[i * 3 + 1] * way[1] + A[i * 3 + 2] * way[2]) * kReticleFar;
     }
     if (!VrLocalToWorld(a, wa) || !VrLocalToWorld(b, wb)) return;
     static const uint32_t buf = mem::AllocSystem(256, 16);
@@ -4412,15 +4684,16 @@ bool VrReticle(int eye, float* ret) {
     if (!xr::RenderEye(eye, ev)) return false;
     const float kRange = g_ret_range.load(std::memory_order_relaxed);
     constexpr float kRadius = 0.0095f;  // tan of its radius (about half a degree)
-    float off[3] = {0, kReticleUp, 0};
+    float off[3] = {0, kReticleUp, 0}, way[3] = {0, 0, -1};
     {
         std::lock_guard lock(g_ret_lock);
-        if (NowMs() - g_ret_ms <= 250) std::memcpy(off, g_ret_off, sizeof(off));
+        if (NowMs() - g_ret_ms <= 250) std::memcpy(off, g_ret_off, sizeof(off)), std::memcpy(way, g_ret_dir, sizeof(way));
     }
-    // from the muzzle as drawn, down the hand's barrel: where the shot goes
+    // from the muzzle as drawn, down the barrel: where the shot goes
     float pt[3];
     for (int i = 0; i < 3; i++)
-        pt[i] = p[i] + A[i * 3] * off[0] + A[i * 3 + 1] * off[1] + A[i * 3 + 2] * off[2] - A[i * 3 + 2] * kRange;
+        pt[i] = p[i] + A[i * 3] * off[0] + A[i * 3 + 1] * off[1] + A[i * 3 + 2] * off[2] +
+                (A[i * 3] * way[0] + A[i * 3 + 1] * way[1] + A[i * 3 + 2] * way[2]) * kRange;
     const float* q = ev.quat;
     float xx = q[0] * q[0], yy = q[1] * q[1], zz = q[2] * q[2];
     float xy = q[0] * q[1], xz = q[0] * q[2], yz = q[1] * q[2], wx = q[3] * q[0], wy = q[3] * q[1], wz = q[3] * q[2];

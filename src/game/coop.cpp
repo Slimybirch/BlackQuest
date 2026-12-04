@@ -44,6 +44,7 @@ using layout::kWorldPlayer;
 
 namespace game {
 bool VrGunAim(float* dir);  // vr_gun.cpp: a direction turned from the head's view to the gun hand's
+bool VrHandFrameWorld(int hand, float* pos, float* fwd, float* up);  // vr_gun.cpp: a real hand in the world (0 left)
 }
 
 namespace coop {
@@ -70,6 +71,7 @@ constexpr uint32_t kTransformView = 0;  // XDK transform types
 constexpr uint32_t kTransformProjection = 1;
 
 constexpr uint32_t kLiveFrames = 30;  // in play: the player update ran within as many frames
+constexpr uint64_t kSilentMs = 1500;  // blackquest: a partner unheard this long is logged (kTimeoutMs drops it)
 constexpr uint64_t kSendMs = 33;      // 30 a second whatever the frame rate
 constexpr uint64_t kHelloMs = 500;
 constexpr uint64_t kTimeoutMs = 5000;
@@ -80,7 +82,7 @@ constexpr float kSnap = 5;  // world units: farther in a step is a jump, not a m
 constexpr uint32_t kMagic = 0x4F434B42;  // "BKCO"
 constexpr uint16_t kProtocol = 18;
 enum Type : uint8_t { kHello = 1, kWelcome, kState, kBye, kShots, kWorldEvents, kNpcSnap, kDiscover, kOffer, kMissionSync, kRoster, kFull,
-                    kVrAim };  // kVrAim: blackquest
+                    kVrAim, kVrBody };  // kVrAim, kVrBody: blackquest
 
 #pragma pack(push, 1)
 struct Header {
@@ -151,9 +153,20 @@ struct VrAim {
     float aim[3];
     uint8_t vr_aim;
 };
+// blackquest: what the partner's body shows (user 2026-12-04): the gun in its hand (the weapon type's name, 0 none)
+// and its real hands (hands: bit 0 the left, bit 1 the right) for the arms' posing: each grip point from the
+// sender's feet (world axes: laid on its body where that is drawn, eased, not where the packet says it stood) and
+// its controller's pointing way and top
+struct VrBody {
+    Header h;
+    uint32_t weapon_lo, weapon_hi;
+    float hand[2][3], fwd[2][3], up[2][3];
+    uint8_t hands;
+};
 union Packet {
     Header h;
     VrAim vr;
+    VrBody body;
     Hello hello;
     State state;
     Shots shots;
@@ -234,6 +247,9 @@ struct Participant {
     std::array<PathPoint, kPathSize> path{};
     uint64_t path_count = 0;
     MissionTransfer mission_out{}, mission_in{};
+    VrAim vr{};      // blackquest: its gun's aim (kVrAim), per partner
+    VrBody body{};   // and its gun and hands (kVrBody)
+    bool silent = false;  // blackquest: nothing heard from it for kSilentMs (logged once, and when it's heard again)
 };
 std::array<Participant, kMaxPlayers> g_players;
 Participant& CurrentParticipant() { return g_players[CurrentPartner()]; }
@@ -247,6 +263,8 @@ Participant& CurrentParticipant() { return g_players[CurrentPartner()]; }
 #define g_last_hello (coop::CurrentParticipant().last_hello)
 #define g_remote (coop::CurrentParticipant().remote)
 #define g_remote_play (coop::CurrentParticipant().playing)
+#define g_remote_vr (coop::CurrentParticipant().vr)
+#define g_remote_body (coop::CurrentParticipant().body)
 #define g_path (coop::CurrentParticipant().path)
 #define g_path_count (coop::CurrentParticipant().path_count)
 #define g_mission_in (coop::CurrentParticipant().mission_in)
@@ -363,7 +381,22 @@ void SendHello(uint64_t now) {
     SendCurrent(&h, sizeof h);
 }
 
-VrAim g_local_vr{}, g_remote_vr{};  // this copy's gun aim (Sample) and the partner's (kVrAim)
+// blackquest (user 2026-12-04): a partner's state as it changes, for what led up to a drop: its loads (a reload is
+// a death's retry or following the host), in play or not, its join's steps, down
+void LogPartnerState(int player, const State& was, const State& now) {
+    if (was.load == now.load && was.load_level == now.load_level && was.in_level == now.in_level &&
+        was.mission_ready == now.mission_ready && was.joining == now.joining && was.down == now.down &&
+        was.in_mission == now.in_mission && was.level == now.level)
+        return;
+    LOGR("coop: player %d: load %u->%u (level %d), level %d->%d, in play %u->%u, ready %u->%u, in mission %u->%u, "
+         "joining %u->%u, down %u->%u; feet %.1f %.1f %.1f",
+         player, was.load, now.load, int(now.load_level), int(was.level), int(now.level), was.in_level, now.in_level,
+         was.mission_ready, now.mission_ready, was.in_mission, now.in_mission, was.joining, now.joining, was.down,
+         now.down, double(now.feet[0]), double(now.feet[1]), double(now.feet[2]));
+}
+
+VrAim g_local_vr{};      // this copy's gun aim (Sample); the partners' are theirs (Participant::vr)
+VrBody g_local_body{};   // this copy's gun and hands (Sample)
 void Sample(State& s, uint64_t now) {
     s = {};
     s.h = Make(kState, now);
@@ -408,6 +441,17 @@ void Sample(State& s, uint64_t now) {
         float d[3] = {s.view[kRowForward][0], s.view[kRowForward][1], s.view[kRowForward][2]};
         g_local_vr.vr_aim = game::VrGunAim(d) ? 1 : 0;
         std::memcpy(g_local_vr.aim, d, sizeof(d));
+        // the gun in the hand by its type's name, as the shots name it (coop_shots), and the hands' grips
+        uint32_t weapon = R32(player + 0x29C), entry = weapon ? R32(weapon + 0xE8) : 0;
+        g_local_body.weapon_lo = entry ? R32(entry) : 0;
+        g_local_body.weapon_hi = entry ? R32(entry + 4) : 0;
+        g_local_body.hands = 0;
+        for (int hand = 0; hand < 2; hand++) {
+            float* p = g_local_body.hand[hand];
+            if (!game::VrHandFrameWorld(hand, p, g_local_body.fwd[hand], g_local_body.up[hand])) continue;
+            for (int i = 0; i < 3; i++) p[i] -= s.feet[i];
+            g_local_body.hands |= uint8_t(1 << hand);
+        }
     }
     // Sample() runs for each logical recipient at the same timestamp. Measure
     // once, then send everyone the same speed rather than differentiating the
@@ -512,10 +556,19 @@ void Receive(uint64_t now) {
             if ((in.h.type == kRoster || in.h.type == kNpcSnap || in.h.type == kMissionSync) && source != 0) continue;
         }
         PartnerScope participant(source);
+        // blackquest (user 2026-12-04, a partner's drop no log explained): its silences and restarts in the log
+        if (CurrentParticipant().silent) {
+            CurrentParticipant().silent = false;
+            LOGR("coop: player %d (%s) heard again after %.1f s", source, CurrentParticipant().nickname.c_str(),
+                 double(now - g_last_rx) / 1000);
+        }
         if (in.h.session != g_peer_session) {  // the partner started again: a new sequence, nothing of the old one
+            if (g_peer_session)
+                LOGR("coop: player %d (%s) started again (a new session: its game restarted or it rejoined)", source,
+                     CurrentParticipant().nickname.c_str());
             g_peer_session = in.h.session;
             g_rx_seq = 0;
-            g_remote = {}, g_remote_play = {}, g_remote_vr = {};
+            g_remote = {}, g_remote_play = {}, g_remote_vr = {}, g_remote_body = {};
             g_path_count = 0;
             if (g_cfg.role == Role::Join && source == 0) {
                 g_follow = {};
@@ -565,8 +618,12 @@ void Receive(uint64_t now) {
             case kVrAim:
                 if (n == int(sizeof(VrAim))) g_remote_vr = in.vr;
                 break;
+            case kVrBody:
+                if (n == int(sizeof(VrBody))) g_remote_body = in.body;
+                break;
             case kState:
                 if (n == int(sizeof(State)) && Finite(in.state) && int32_t(in.h.seq - g_rx_seq) > 0) {
+                    LogPartnerState(source, g_remote, in.state);
                     g_remote = in.state;
                     CurrentParticipant().nickname = CleanNickname(std::string(in.state.nickname,
                         std::find(std::begin(in.state.nickname), std::end(in.state.nickname), '\0')));
@@ -615,7 +672,7 @@ void Receive(uint64_t now) {
                 break;
             case kBye:
                 LOGR("coop: partner %s left", net::Text(g_peer).c_str());
-                g_remote = {}, g_remote_play = {}, g_remote_vr = {};
+                g_remote = {}, g_remote_play = {}, g_remote_vr = {}, g_remote_body = {};
                 g_welcomed = false;
                 if (g_cfg.role == Role::Host) g_have_peer = false;
                 break;
@@ -662,6 +719,8 @@ void SendOne(uint64_t now) {
     SendCurrent(&s, sizeof s);
     g_local_vr.h = Make(kVrAim, now);
     SendCurrent(&g_local_vr, sizeof g_local_vr);
+    g_local_body.h = Make(kVrBody, now);
+    SendCurrent(&g_local_body, sizeof g_local_body);
     if (g_cfg.role == Role::Host && s.mission_ready && g_remote.mission_ready && g_remote.joining == 2 &&
         s.level == g_remote.level && s.difficulty == g_remote.difficulty && s.stage == g_remote.stage) {
         if (g_mission_out.data.empty() || g_mission_out.receiver_load != g_remote.load || g_mission_out.host_load != s.load) {
@@ -693,8 +752,16 @@ void SendOne(uint64_t now) {
 }
 
 void Send(uint64_t now) {
+    for (int i = 0; i < kMaxPlayers; i++)
+        if (i != g_local_player && g_players[i].have && !g_players[i].silent && g_players[i].last_rx &&
+            now - g_players[i].last_rx > kSilentMs) {
+            g_players[i].silent = true;
+            LOGR("coop: player %d (%s) silent for %.1f s", i, g_players[i].nickname.c_str(), double(kSilentMs) / 1000);
+        }
     if (g_cfg.role == Role::Host) {
         for (int i = 1; i < kMaxPlayers; i++) if (g_players[i].have && now - g_players[i].last_rx > kTimeoutMs) {
+            LOGR("coop: player %d (%s) timed out: nothing for %.0f s, its place freed", i, g_players[i].nickname.c_str(),
+                 double(now - g_players[i].last_rx) / 1000);
             PartnerScope scope(i);
             shots::Reset(); world::Reset();
             g_players[i] = {};
@@ -885,6 +952,21 @@ bool PartnerAim(float out[3]) {
     std::memcpy(out, g_remote_vr.aim, 12);
     return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
 }
+bool PartnerWeapon(uint32_t& lo, uint32_t& hi) {
+    if (!g_remote.in_level || !(g_remote_body.weapon_lo | g_remote_body.weapon_hi)) return false;
+    lo = g_remote_body.weapon_lo, hi = g_remote_body.weapon_hi;
+    return true;
+}
+bool PartnerHand(int hand, float at[3], float fwd[3], float up[3]) {
+    if (!g_remote.in_level || hand < 0 || hand > 1 || !(g_remote_body.hands & (1 << hand))) return false;
+    if (NowMs() - CurrentParticipant().state_at > 500) return false;  // not heard of late: the game's own pose
+    std::memcpy(at, g_remote_body.hand[hand], 12);
+    std::memcpy(fwd, g_remote_body.fwd[hand], 12);
+    std::memcpy(up, g_remote_body.up[hand], 12);
+    for (int i = 0; i < 3; i++)
+        if (!std::isfinite(at[i]) || !std::isfinite(fwd[i]) || !std::isfinite(up[i]) || std::fabs(at[i]) > 3) return false;
+    return true;
+}
 void PartnerMotion(float direction[3], float& speed) {
     std::memcpy(direction, g_remote.move, sizeof g_remote.move);
     speed = g_remote.in_level && NowMs() - CurrentParticipant().state_at <= 500 ? g_remote.speed : 0;
@@ -997,6 +1079,13 @@ void MissionTick(X86Context& ctx) {
     g_joining = true;
     uint64_t now = NowMs();
     if (g_follow.host_load != g_remote.load) {
+        // blackquest: why this copy loads the host's mission again (user 2026-12-04: a partner's reloads unexplained)
+        LOGR("coop: following the host: its load %d -> %u; here ready %d, level %d/%d, difficulty %u/%u, stage %u/%u, "
+             "variant %u/%u, ammo %u/%u, in level state %d, attached load %d",
+             g_follow.host_load, g_remote.load, ready ? 1 : 0, int(G<int8_t>(world + kWorldLevel)), int(g_remote.level),
+             R32(game + 0x2014C), g_remote.difficulty, G<uint8_t>(world + 0x5AED), g_remote.stage,
+             G<uint8_t>(world + 0x5CB0), g_remote.weapon_variant, G<uint8_t>(world + 0x5CB1), g_remote.unlimited_ammo,
+             R32(game + kGameState) == game + kInLevelState ? 1 : 0, g_follow.attached_load);
         g_follow.host_load = g_remote.load;
         g_follow.loading = g_follow.placing = g_follow.synchronizing = false;
         g_mission_in = {};
@@ -1008,6 +1097,7 @@ void MissionTick(X86Context& ctx) {
             g_follow.loading = true;
         } else {
             if (!LoadMission(ctx, g_remote.level, g_remote.difficulty, g_remote.stage)) return;
+            LOGR("coop: loading the host's mission %d (this copy's load %u)", int(g_remote.level), world::Load());
             g_follow.loading = true;
             g_follow.local_load = world::Load();
             g_follow.requested = now;
@@ -1198,7 +1288,7 @@ void StopSession(X86Context& ctx) {
     for (int i = 0; i < kMaxPlayers; i++) { PartnerScope scope(i); shots::Reset(); world::Reset(); }
     g_have_peer = g_welcomed = false;
     g_peer = {};
-    g_remote = {}, g_remote_play = {}, g_remote_vr = {};
+    g_remote = {}, g_remote_play = {}, g_remote_vr = {}, g_remote_body = {};
     g_peer_session = g_seq = g_rx_seq = 0;
     g_last_rx = g_last_tx = g_last_hello = 0;
     g_path_count = 0;
@@ -1309,13 +1399,13 @@ void BeginFrame(X86Context& ctx) {
                 g_peer = peer;
                 g_have_peer = true;
                 g_welcomed = false;
-                g_remote = {}, g_remote_play = {}, g_remote_vr = {};
+                g_remote = {}, g_remote_play = {}, g_remote_vr = {}, g_remote_body = {};
                 g_path_count = 0;
                 g_peer_session = 0;
                 g_last_rx = g_last_tx = g_last_hello = 0;
             } else if (!peer.online && g_have_peer) {
                 g_have_peer = g_welcomed = false;
-                g_remote = {}, g_remote_play = {}, g_remote_vr = {};
+                g_remote = {}, g_remote_play = {}, g_remote_vr = {}, g_remote_body = {};
                 g_path_count = 0;
                 g_last_rx = 0;
             }
@@ -1345,8 +1435,60 @@ void BeginFrame(X86Context& ctx) {
 
 void Control(X86Context& ctx) { control::Poll(ctx); }
 
+// blackquest (user 2026-12-04): the partners' name tags in the headset, gathered here each frame for the render
+// thread: over each partner's head in this level (where it lies when down), eased as the flat marker is
+std::mutex g_tags_lock;
+Tag g_tags[kMaxPlayers];
+int g_tag_count = 0;
+constexpr float kTagAboveEye = 0.32f;  // m over the eye: clear of the helmet
+constexpr float kTagAboveDown = 0.6f;  // over the feet of one lying down
+void GatherTags() {
+    Tag tags[kMaxPlayers];
+    int n = 0;
+    uint32_t world = R32(kWorld);
+    static float shown[kMaxPlayers][3]{};
+    static uint64_t shown_at[kMaxPlayers]{};
+    uint64_t now = NowMs();
+    if (g_net && world && Live())
+        for (int i = 0; i < kMaxPlayers; i++) {
+            if (i == g_local_player || !g_players[i].have) continue;
+            PartnerScope scope(i);
+            bool paused = PartnerPaused();
+            if (!paused && (!g_remote.in_level || now - g_last_rx > kTimeoutMs)) continue;
+            const State& from = paused ? g_remote_play : g_remote;
+            if (!from.in_level || from.level != G<int8_t>(world + kWorldLevel)) continue;
+            if (life::Watching() == i) continue;  // this copy's camera is its eye
+            float target[3] = {from.view[kRowEye][0], from.view[kRowEye][1] + kTagAboveEye, from.view[kRowEye][2]};
+            if (from.down) target[0] = from.feet[0], target[1] = from.feet[1] + kTagAboveDown, target[2] = from.feet[2];
+            float* at = shown[i];
+            float d2 = 0;
+            for (int k = 0; k < 3; k++) d2 += (target[k] - at[k]) * (target[k] - at[k]);
+            float ease = shown_at[i] && d2 < kSnap * kSnap ? 1 - std::exp(-float(now - shown_at[i]) / kSmoothMs) : 1;
+            for (int k = 0; k < 3; k++) at[k] += (target[k] - at[k]) * ease;
+            shown_at[i] = now;
+            Tag& t = tags[n++];
+            std::memcpy(t.at, at, sizeof t.at);
+            std::snprintf(t.name, sizeof t.name, "%s", CurrentParticipant().nickname.c_str());
+            const float* eye = LocalEye();
+            float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
+            t.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            t.down = from.down != 0, t.paused = paused;
+        }
+    std::lock_guard lock(g_tags_lock);
+    std::copy(tags, tags + n, g_tags);
+    g_tag_count = n;
+}
+
+int Tags(Tag* out, int max) {
+    std::lock_guard lock(g_tags_lock);
+    int n = std::min(max, g_tag_count);
+    std::copy(g_tags, g_tags + n, out);
+    return n;
+}
+
 void EndFrame() {
     uint64_t now = NowMs();
+    GatherTags();
     if (g_net) Send(now);
     else if (g_cfg.echo) {
         Echo(now);
@@ -1490,7 +1632,10 @@ void SaveAllLogs() {
 X86_EXTERN_FUNC(__imp__sub_0020F6A0);
 X86_FUNC(sub_0020F6A0) {
     // (blackquest: no sprint key in this port, the PC port's sprint::Tick not here)
-    if (!coop::Active()) return __imp__sub_0020F6A0(ctx, base);
+    if (!coop::Active()) {
+        coop::GatherTags();  // none: the last session's tags go
+        return __imp__sub_0020F6A0(ctx, base);
+    }
     coop::BeginFrame(ctx);
     coop::world::FlowTick(ctx);  // the world stopped or not
     coop::MissionTick(ctx);

@@ -12,6 +12,17 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] Pistols (Beretta, Glock, magnum): the shots land on the reticle, from the barrel; one-handed a little scatter, both hands on it none (confirm)
+- [ ] Melee with either hand: the hit and its sound as you swing, none of the game's swing seen, the off hand stays on the gun (confirm)
+- [ ] VR settings > HANDS > ARMS: FULL as before, SHORT half the forearm, HANDS ONLY the hands alone (confirm)
+- [ ] Mission 1's first tip: clearing it with A leaves the pistol's magazine in (the log: "A as play came back from a pause") (confirm)
+- [ ] Co-op (both on this build): the partner's body holds a pistol like a pistol (beretta, glock, magnum), and a rifle like a rifle again after switching back (confirm)
+- [ ] Remington (and SPAS in your hands): a shell taken at the chest stands up out of the pinch (red end up, brass between thumb and index finger, leaning a little toward the gun), the other three fingers closed in a fist, as the game's own loading picture; it still loads at the port (confirm)
+- [ ] Walther off hand: the middle finger lies like the others now; Uzi off hand: the little finger too (grip and let go, free and on the gun) (confirm)
+- [ ] Co-op (both on this build): the partner's body's arms follow their real hands: reaching out, up, a hand to the chest, the off hand off the gun and back; elbows down and out, no flips, the hands' angle about right (confirm)
+- [ ] Arms: bringing either hand in to the chest (and turning the wrist there) the elbow stays down and out, no swinging or rolling over; arms out, it still follows the hand's angle as before (confirm)
+- [ ] Co-op: the partner's body holds the gun in its hand, and changes when the partner switches (a gold gun shows as the plain one) (confirm)
+- [ ] Co-op: a name tag over each partner's head (name, and metres away, or DOWN in red), about the same size near and far, seen through walls, gone when the partner leaves the level (confirm)
 - [ ] Launcher: through a build (and HD conversion) the step, a green bar and a readout (files compiled of 65, time so far, about how long left) at the top of the screen (confirm)
 - [ ] Launcher: Update shows the bar and MB downloaded; once it's installed the launcher comes back by itself, builds the game and counts down to it (or, if it doesn't come back, opening BlackQuest goes on to the countdown after the build) (confirm)
 - [ ] Aim: on any gun the reticle sits where the shots hit, near (a wall 2 m off) and far; shots leave the muzzle (confirm)

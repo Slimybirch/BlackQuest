@@ -221,8 +221,11 @@ void DrawTip() {
 void VrTotestCardPass(bool on) { g_card_pass = on; }
 
 // render thread, in the card's imgui frame: the current item, its events, PASS, FAIL and SKIP
+void VrTagsUi();  // vr_tags.cpp: the partners' name tags, in this pass too
+
 void VrTotestUi() {
     if (!g_card_pass) return;
+    VrTagsUi();
     DrawTip();
     if (!Opt().vr_totest) return;
     std::lock_guard lock(g_lock);
