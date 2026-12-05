@@ -84,6 +84,9 @@
             android:launchMode="singleTask"
             android:theme="@android:style/Theme.DeviceDefault"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation">
+            <!-- twice the panel's default (400x640 dp, no orientation set) both ways (user 2026-12-04: too small);
+                 horizon os may cap it at its largest panel, 1600x960 -->
+            <layout android:defaultWidth="800dp" android:defaultHeight="1280dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

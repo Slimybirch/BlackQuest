@@ -1309,10 +1309,14 @@ void ApplyPad(int port, input::Pad& p) {
     // Y is the game's fire mode in play (user 2026-11-26: not on Y, its animation played; the right stick's up is
     // it), kept for the menus (the theater screen)
     const bool y = c.y && LastTheater();
+    // the off hand's trigger (the M203's) as a clear press only, past 60% and let go under 40% (user 2026-12-04: the
+    // M203 fired as the rifle was: a finger resting on it while gripping)
+    static bool lt = false;
+    lt = c.trigger[0] > (lt ? 0.4f : 0.6f);
     const uint8_t a[8] = {uint8_t(c.a ? 255 : 0), uint8_t(c.b ? 255 : 0), uint8_t(c.x ? 255 : 0),
                           uint8_t(y ? 255 : 0), analog(c.grip[1]),
                           analog(g_left_grip_taken.load(std::memory_order_relaxed) ? 0.0f : c.grip[0]),
-                          analog(g_left_trigger_taken.load(std::memory_order_relaxed) ? 0.0f : c.trigger[0]),
+                          analog(g_left_trigger_taken.load(std::memory_order_relaxed) || !lt ? 0.0f : 1.0f),
                           analog(c.trigger[1])};
     for (int i = 0; i < 8; i++) p.analog[i] = std::max(p.analog[i], a[i]);
     if (start) p.buttons |= 1 << 4;

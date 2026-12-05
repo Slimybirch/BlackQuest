@@ -25,6 +25,8 @@ using namespace kernel;
 
 namespace game {
 bool VrGunLocal(float* A, float* muzzle);  // vr_gun.cpp: the gun's axes and its muzzle in local space, as drawn
+bool VrOffHandBusy();  // vr_reload.cpp: the off hand at a launcher's tube or holding a round, lately
+bool VrLeftOnGun();    // vr_gun.cpp
 bool HudShown();  // hud.cpp: the player's hud is up (in play)
 void VrTouch(int hand, float amp);  // vr_gun.cpp: a light touch
 bool VrWorldToLocal(const float* w, float* local);  // vr_gun.cpp
@@ -38,6 +40,7 @@ bool RequestSuppressorAnim(bool attach);  // the game's own attach (true) or det
 void PickupMessage(int kind);              // the game's pickup message (its sound and line), 4 the suppressors
 uint32_t HeldAnim();                       // the held gun's animation (+0xD8: 0x17 attach asked, 0x19 running)
 bool CancelSuppressorAttach();             // that attach back to idle, the flag off
+void SetSuppressorHeld(bool on);           // the flag on the gun in hand
 double LevelSeconds();                     // since this level's play began, -1 none
 int LevelId();                             // the level in play
 int MissionLevel(int m);                   // mission m's level (0..7)
@@ -231,7 +234,24 @@ void VrSilencerTick() {
         return;
     }
     retry = -1;
+    // the game's attach or detach done: its flag as asked (user 2026-12-04, the M16+M203: detach after detach was
+    // asked, the flag still on after each, so a grip to put it on took it off again)
+    static int expect = -1;
+    if (expect >= 0 && now_ms >= g_wait_until && !weapons::HeldAnim()) {
+        if (on != expect) {
+            weapons::SetSuppressorHeld(expect == 1);
+            LOGR("vr silencer: the game's %s left it %s: set", expect ? "attach" : "detach", on ? "on" : "off");
+            on = expect;
+        }
+        expect = -1;
+    }
     if (!pressed || now_ms < g_wait_until) return;
+    // (not while the off hand holds the gun or works the M203's tube, or a round's in it: those grips are theirs)
+    if (VrLeftOnGun() || VrOffHandBusy()) {
+        LOG_FIRST(6, "vr silencer: a grip left to the gun (on it %d, at the tube or a round %d)", int(VrLeftOnGun()),
+                  int(VrOffHandBusy()));
+        return;
+    }
     float front[3];
     for (int i = 0; i < 3; i++) front[i] = muzzle[i] - A[i * 3 + 2] * kSilLength;  // (the barrel's forward: -z)
     float back[3], ahead[3];
@@ -242,6 +262,7 @@ void VrSilencerTick() {
             return;
         }
         g_wait_until = now_ms + 3500;
+        expect = 0;
         xr::Pulse(0, 0.7f, 0.06f);
         LOGR("vr silencer: gripped: the game's detach");
         TestEvent("silencer_off");
@@ -251,6 +272,7 @@ void VrSilencerTick() {
             return;
         }
         g_wait_until = now_ms + 3500;
+        expect = 1;
         g_m2_keep_off = 0, g_m2_tip = false;
         xr::Pulse(0, 0.7f, 0.06f);
         LOGR("vr silencer: the end of the barrel gripped: the game's attach");

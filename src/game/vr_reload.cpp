@@ -252,6 +252,10 @@ constexpr float kPumpReach = 0.05f;
 // at least kPumpSpeed (m/s along the barrel) at some point on the way, works it; forward again (back under a quarter
 // of the stroke) chambers and it's aiming again. A slower or shorter pull moves the pump but doesn't count
 constexpr float kPumpStroke = 0.07f, kPumpSpeed = 0.5f;
+// (user 2026-12-04: after loading, the pump was slippery, too easy to move; the log had it opened on a live round
+// again and again, a shell thrown out each time) a pump nobody needs (the chamber live) starts only at a firmer rock,
+// and a locked-on pump doesn't move for the hand's first kPumpSlack back (its jitter while aiming)
+constexpr float kPumpLiveSpeed = 1.0f, kPumpSlack = 0.015f;
 // a shot's pump is needed if the game starts its own pump within this long after it (the SPAS's semi-auto mode
 // doesn't: user)
 constexpr int64_t kCycleWait = 700;
@@ -265,7 +269,8 @@ const GunParts kSpas = {.mag = 114, .slide = 111, .travel = 0.08f, .mid = {0, 0.
 // (its root: the game parks its shell bone outside its own reload, so the port's place is the root's: user, the
 // entrance was 10-13 cm under the receiver)
 // remington 870: shell 120, pump 117 (z 0.229..0.434); its loading gate (111) and ejection cover (114) stay put
-const GunParts kRemington = {.mag = 120, .slide = 117, .travel = 0.08f, .mid = {0.001f, 0.082f, 0.148f},
+// (user 2026-12-04: its entrance still 3-4 in under the receiver: 9 cm up, y 0.082 -> 0.172; then another inch, 0.197)
+const GunParts kRemington = {.mag = 120, .slide = 117, .travel = 0.08f, .mid = {0.001f, 0.197f, 0.148f},
                              .up = {0, 0, 1}, .top = 0.029f, .bottom = -0.029f, .rack_bone = 117,
                              .rack = {0, 0.020f, 0.250f}, .hold = 0.02f, .depth = 0.05f, .rack_out = {0, 0, 1},
                              .rack_len = 0.17f, .rack_reach = kPumpReach, .bolt = true, .shells = true};
@@ -787,8 +792,13 @@ bool VrShellGun() {
 std::atomic<bool> g_launch_loaded{false};
 std::atomic<bool> g_m203_loaded{false};   // the M16's M203 has its grenade in (vr_gun.cpp draws it in the rifle's)
 std::atomic<bool> g_m203_trigger{false};  // the off hand's trigger kept from the game (the M203's, off the gun)
+// when the off hand last worked a launcher's tube or held a round or shell (steady ms): the silencer's grips wait
+// (user 2026-12-04: closing the M203's tube by the muzzle took the silencer off, its 3 s animation each time)
+std::atomic<int64_t> g_hand_busy_ms{0};
 bool VrM203Loaded() { return g_m203_loaded.load(std::memory_order_relaxed); }
 bool VrM203TriggerTaken() { return g_m203_trigger.load(std::memory_order_relaxed); }
+// the off hand busy with a launcher's tube or a round in it, now or within the last second (vr_silencer.cpp)
+bool VrOffHandBusy() { return NowMsR() - g_hand_busy_ms.load(std::memory_order_relaxed) < 1000; }
 int VrLauncherRoot() {
     std::lock_guard lock(g_lock);
     return g_parts.launcher ? g_parts.root : -1;
@@ -1427,7 +1437,7 @@ void VrReloadTick() {
             pump_mode = pump_counted = true, pump_open = false;
             g_rack_from = along + dir * stroke;
             xr::Pulse(0, 0.25f, 0.02f);
-        } else if (pump_need || (!g_parts.launcher && pump_speed >= kPumpSpeed)) {
+        } else if (pump_need || (!g_parts.launcher && pump_speed >= (shot_ms ? kPumpSpeed : kPumpLiveSpeed))) {
             pump_mode = true, pump_counted = false;
             g_rack_from = along + (pump_need ? 0.0f : 0.01f) * dir;
             xr::Pulse(0, 0.25f, 0.02f);
@@ -1458,6 +1468,10 @@ void VrReloadTick() {
                                               : NearChest(hand[0], head);
     bool chest = (state == 0 || state == 1) && reserve > 0 && room && !VrLeftOnGun() && !g_racking && zone &&
                  VrLeftFore() > 0.10f;  // (the fore-grip's reach is the grip's)
+    // (user 2026-12-04: shells wanted any time the gun isn't full: a grip in the zone that takes none says why)
+    if (g_parts.shells && !g_parts.launcher && grab_edge && zone && !chest)
+        LOGR("vr reload: %s no shell taken: clip %u, waiting %u of %u, reserve %u, state %d, on the gun %d, racking %d",
+             code.c_str(), clip, g_pending, a.size, reserve, state, int(VrLeftOnGun()), int(g_racking));
     // the launchers' hints over the off hand (user)
     // (user: only until the first round ever goes into a launcher, then never again)
     if (!g_parts.launcher || reserve == 0 || state == 2 || Opt().vr_launcher_tips_done) SetTip("");
@@ -1891,6 +1905,9 @@ void VrReloadTick() {
         // locked where it's most forward (a tube: most back)
         if (!pump_counted) g_rack_from = tube ? std::min(g_rack_from, along) : std::max(g_rack_from, along);
         float pull = std::clamp(dir * (g_rack_from - along) / stroke, 0.0f, 1.0f);
+        // (the slack: drawn and counted from past it, a pump's only; once open, back in at once)
+        if (!tube && !pump_counted)
+            pull = std::clamp((dir * (g_rack_from - along) - kPumpSlack) / (stroke - kPumpSlack), 0.0f, 1.0f);
         g_slide = pull;
         // a tube opens with a pump's push (user 2026-11-26: the m203 took a 13 cm shove): kPumpStroke at kPumpSpeed,
         // then it runs open the rest of its travel
@@ -1900,6 +1917,12 @@ void VrReloadTick() {
             pump_counted = true;
             if (tube) g_rack_from = along + dir * stroke, g_slide = 1;  // the hand's place now its open end
             if (tube && code == "B203") VrM203CaseOut();  // the fired round's case drops out of the tube's back
+            // (a shot not yet settled, shot_ms: the game's own pump not seen yet, the chamber's spent all the same.
+            // The user's quick pumps after a shot threw out a live shell each, 2026-12-04's log)
+            if (shot_ms && !tube) {
+                LOGR("vr reload: %s pumped right after a shot: its case out", code.c_str());
+                g_pending = uint16_t(g_pending + clip), clip = 0, g_spent = true, shot_ms = 0;
+            }
             if (!g_spent && clip > 0) {
                 clip--;
                 TestEvent("pump_live_out");
@@ -1929,6 +1952,7 @@ void VrReloadTick() {
         }
     }
     g_rack_held = g_racking || pump_mode;
+    if ((tube && (pump_mode || pump_open)) || state == 2 || state == 3) g_hand_busy_ms = NowMsR();
     // the off hand's trigger: the M203's (a shell is taken on the grip now, user 2026-12-02)
     xr::TakeLeftTrigger(g_m203_trigger);
     g_launch_loaded = g_parts.launcher && (clip > 0 || g_pending > 0);

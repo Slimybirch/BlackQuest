@@ -587,6 +587,11 @@ static void SkipInspection(uint32_t ac) {
         static int names = 0;
         static std::set<std::string> seen;
         if (names < 40 && seen.insert(name).second) names++, LOGR("weapons: the player's clip %s", name.c_str());
+        // (the M16+M203's every change, user 2026-12-04: an M203 reload still seemed to play after its shots)
+        static std::string last;
+        static int bns = 0;
+        if (name != last && bns < 120 && weapons::HeldCode() == "BNS") bns++, LOGR("weapons: BNS clip %s", name.c_str());
+        last = name;
     }
     if (name.size() < 7 || name.compare(0, 3, "FP_") != 0 || name.compare(name.size() - 6, 6, "_S_001") != 0) return;
     auto heap = [](uint32_t a) { return a >= 0x80000000u && a < 0x84000000u; };

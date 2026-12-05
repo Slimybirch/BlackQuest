@@ -12,6 +12,17 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] M16+M203: after a grenade the rifle sounds like the rifle; the off hand moves with the M203's tube as it opens (confirm)
+- [ ] M16+M203: loading and shutting the M203 by the muzzle never takes the silencer off; gripping the barrel's end puts it on, gripping the silencer takes it off (confirm)
+- [ ] M16+M203: firing the rifle never fires the M203 (its trigger needs a clear press), no M203 sound or reload after rifle shots (confirm)
+- [ ] Rifles (AK, G36C, M16, M249, MP5...): shots land on the reticle at range, every fire mode (confirm)
+- [ ] M16+M203: a loaded round shows only in the M203's barrel, none under the gun (confirm)
+- [ ] Remington: shells go in 3-4 in higher, at the receiver (confirm)
+- [ ] Shotguns: after loading shells, the hand on the pump holds it as before, at once (no palm-down hand under the gun) (confirm)
+- [ ] Shotguns: the pump no longer slips; a quick pump right after a shot doesn't throw out a live shell (confirm)
+- [ ] Shotguns: a shell loads after one shot, any time the gun isn't full (confirm)
+- [ ] Walther scope glass 70% smaller and seen right at the eye, with and without the physical stock (confirm)
+- [ ] the headset launcher opens twice as big (taller and wider) after the next update (confirm)
 - [ ] Pistols (Beretta, Glock, magnum): the shots land on the reticle, from the barrel; one-handed a little scatter, both hands on it none (confirm)
 - [ ] Melee with either hand: the hit and its sound as you swing, none of the game's swing seen, the off hand stays on the gun (confirm)
 - [ ] VR settings > HANDS > ARMS: FULL as before, SHORT half the forearm, HANDS ONLY the hands alone (confirm)

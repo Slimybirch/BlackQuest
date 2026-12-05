@@ -421,9 +421,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [ ] giving ammo to another player (see Phase 6's list); grenades host-synced (NOTES)
 - [ ] footsteps in co-op (idea from Peterson047/BLACK-XBEMultiplayer, binary only, no source or licence: the idea,
       not code): a partner's steps heard in 3D from the game's own step sounds, walking and running, silent crouched
-- [ ] a VR-only multiplayer mode (user 2026-11-27, maybe; that build's Team Deathmatch for reference: up to 8,
-      nameplates, hit markers). Its remote bodies' animations are a paid asset licensed to that mod only: our own way
-      (the friendly soldiers' model and the game's animations, above)
+- [x] (dropped, user 2026-12-04) a VR-only multiplayer mode: every player is already in VR
 - [ ] health packs shared in co-op, every mode (user 2026-11-27): with a stored health pack, the left hand reached
       out to a partner (within 10-20 cm of their body) and the health pack button (right stick down) gives it to them
       (a co-op event, as a magazine is handed over); otherwise it heals you as now

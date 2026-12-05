@@ -4033,8 +4033,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         hand_mag = sv.vsc;
         ::game::VrNoteHeldGun();
         drop_gun = !IsArms(a.index_count) && a.buffer_count == 1 && a.index_count;
-        // and a stock the viewmodel lacks (vr_gun.cpp), with its posed bones
-        if (!IsArms(a.index_count) && a.buffer_count == 1 &&
+        // and a stock the viewmodel lacks (vr_gun.cpp), with its posed bones (only posed: the game's own put the M203's
+        // spent case, on a bone of ours, half a metre under the gun, user's video 2026-12-04)
+        if (moved && !IsArms(a.index_count) && a.buffer_count == 1 &&
             ::game::VrStock(a.buffers[0].src, a.buffers[0].stride, a.buffers[0].bytes, a.index_src, a.index16,
                             a.index_count, a.base_vertex, a.strip, stock_v, stock_vbytes, stock_i, stock_icount))
             stock_on = true;

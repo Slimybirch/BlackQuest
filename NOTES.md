@@ -3284,3 +3284,56 @@ the gun hand 0.06.
   step (its first argument) kMeleeFast 4x for the player's controller while its gun is in states 0x1B..0x1D, so the
   clip's events in each longer step (the hit, the sound) fire as the game fires them. Headset run (dev_automelee,
   dev_autofire, dev_fakehands): state 1C (the wind-up to the hit) 30 ms, was 162 ms; PST shots "x0.15" one-handed.
+
+## 2026-12-04 night: shotgun reload fixes, Walther glass
+- User's run (black.log 21:58, pulled to the scratchpad): the log had "pumped on a live round: thrown out" 9 times,
+  most within 0.6 s of a shot: the shot waits up to kCycleWait (700 ms) to see the game's own pump (VrGameCycledMs)
+  before the chamber counts as spent, and a quick hand pump in that time threw out a live shell. Now a pump with
+  shot_ms pending takes the chamber as spent ("pumped right after a shot: its case out"). Others came with no shot
+  (the gun full): a pump nobody needs now starts at kPumpLiveSpeed 1.0 m/s (was 0.5), and a locked-on pump moves only
+  past kPumpSlack 1.5 cm back (user: slippery after reloading).
+- Partial loads worked in that log (SHG 3 -> 6 at 262 s, 4 -> 6 at 189 s); RM1 started with 8 and was loaded to 6.
+  A grip in the shell zone that takes none now logs why ("no shell taken: clip, waiting of size ...").
+- The off hand's pose after loading (palm down, curled, the gun on it, slow to come back): WorkedGun's snapshot of the
+  arms was refreshed with the free off hand (holding the shell) and put back on the pump while the root swayed. The
+  left hand's part of it is no longer refreshed while the hand is free (vr_gun.cpp, left_have).
+- Remington's loading point 9 cm up (mid y 0.082 -> 0.172, user: 3-4 in too low).
+- Walther glass: radius 4.4 -> 1.3 cm (user: 70% smaller). With the eyepiece under 4 cm before the eye (or behind it,
+  the stock on the shoulder) the glass was not drawn; now it's taken on down the scope's line to 4 cm, and the
+  off-axis dark is measured from there ("vr scope: eyepiece ... before the eye's plane", first 3).
+- Built, not installed (user).
+
+## 2026-12-04 late: M203 and silencer, rifles on the reticle, builds on the PC
+- User's run (black.log 22:15): every "vr silencer: gripped: the game's detach" (499.8, 529.5, 535.6, 544.5,
+  556.7 s) came as the off hand shut the M203's tube by the muzzle (B203 pumped within 0.2 s), each a 3 s 0x18/0x1A
+  animation (busy 13), and the flag stayed on after each (the next grip detached again, never attached). Now the
+  silencer's grips are left alone while the off hand is on the gun, at an open or held launcher tube, or holding a
+  round (and 1 s after: VrOffHandBusy, vr_reload.cpp g_hand_busy_ms); and once the game's attach or detach is done,
+  its flag is set as asked if it isn't ("the game's detach left it on: set").
+- 561.8 s: an M203 grenade ("grenade made: side 3 from 001E2D2B") with the rifle fired just before; then the clip
+  FP_bns_S_050, first seen. The off hand's trigger went to the game as its raw value while gripping a loaded M203: a
+  resting finger could fire it. Now it's a press past 60% (let go under 40%), xr.cpp.
+- Rifles a few degrees right of the reticle at range (user): the shot ran down the camera's axes turned onto the
+  hand (VrGunAim), the reticle down the posed gun's frame (g_scope_a). Every shot now takes the reticle's line
+  (VrReticleWay) when it's within 25 deg of the hand's; "shot down the reticle's line, N deg off the hand's" (first 6).
+- Not found: the M203 round drawn 6 in under the gun when loaded (user). The main pass, hand pass and drop pass all
+  pose bone 96 / 126 as meant in reading; needs a look in the headset.
+- Builds: test builds are now the full game built on the PC (no -Pondevice; the worktree's full cache 5s5x3n2j,
+  generated from the main checkout, its config/game.toml differs only in comments) and installed over the headset's
+  app (both debug-signed: its data stays). The on-device APK is still the release's.
+- Every gun on its reticle (user, same night): VrReticleWay already took every gun's shots (pistols: the barrel as
+  drawn; the rest: the posed gun's line); the Walther's went to its scope's crosshair always, now only with the
+  eyepiece within 15 cm of an eye (VrScopeAtEye), down the barrel's reticle otherwise. Left as they were: the
+  one-handed long guns' kOneHandSpread (no stock), and the reticle off (no line: the hand's axes).
+
+## 2026-12-04 night: the M203's sound, its spent case, its grip; Remington, Walther glass
+- The M16+M203 kept the M203's sound on rifle shots after a grenade (user; log 22:46: a grenade 0.6 s after a rifle
+  shot, twice). The game's M203 reload (weapon +0xD8 = 2, busy C) ends at 0x1EF0D1 (its time up): 0x147FD0 (al 1,
+  args [hud+0x12C4], [hud+0x358], [hud+0x35C], esi the hud = [[[0x2D0D60]+0xD3C8]+0x0C]) and the weapon's byte +0x10A
+  cleared; the secondary fire sets +0x10A = 1 at 0x1EFE7D (then [esp+0x34] = 0xC). Ours zeroed +0xD8 at 2, so that
+  end never ran: now weapons.cpp does both as it skips it (found reading the recompiled code; not run yet).
+- The stray round (user's video 22:43, frames 3-6 s): the M203's spent-case mesh (white, black band, brass base),
+  ~0.5 m under the gun, held there for seconds: drawn with bones not ours (the case's bone 126 is past the M16's
+  skeleton). The extra mesh is now drawn only with posed bones (vulkan.cpp, moved).
+- The M16+M203's gripping off hand rides the tube forward as it opens (-0.13 x VrSlide, the shift block).
+- Remington's loading point another inch up (mid y 0.197). Walther glass back to 2.2 cm (user: too small).

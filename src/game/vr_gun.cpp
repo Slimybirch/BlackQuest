@@ -1363,8 +1363,18 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         float off = 0;
         for (int i = 0; i < 12; i++) off = std::max(off, std::fabs(root.m[i] - hold.m[i]));
         if (!Cycling(c, worked_root, worked_slide) && (!held || off < 1e-3f)) {
+            // (not the free off hand's, once there's one on the gun: user 2026-12-04, after loading shells the hand
+            // back on the pump was the shell's, palm down and curled with the gun on it, until the root next sat
+            // still; the snapshot had taken the free hand)
+            static bool left_have = false;
+            if (!have) left_have = false;
             Aff inv = Inverse(root);
-            for (int k = 3; k < 44; k++) rel[k] = Compose(inv, Bone(c, 3 * k));
+            for (int k = 3; k < 44; k++) {
+                const bool left_hand = 3 * k >= rig[0].hand && 3 * k <= rig[0].finger_hi;
+                if (left_hand && free_left && left_have) continue;
+                rel[k] = Compose(inv, Bone(c, 3 * k));
+            }
+            if (!free_left) left_have = true;
             have = true;
         } else if (have) {
             // the free off hand keeps its own rest (user 2026-11-26: a shell taken, the hand turned 90°: the
@@ -1413,7 +1423,9 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
     // the gun is held by (the rests, below) move too
     {
         const bool remington = code == "RM1" || code == "RM5";
-        const float off_back = free_left ? 0.0f : remington ? kRemingtonOffBack : code == "GRL" ? kLauncherOffBack : 0.0f;
+        float off_back = free_left ? 0.0f : remington ? kRemingtonOffBack : code == "GRL" ? kLauncherOffBack : 0.0f;
+        // the M16+M203's gripping hand rides its tube as it opens (user 2026-12-04): forward with it, its 13 cm
+        if (code == "BNS" && !free_left && VrLauncherRoot() >= 0) off_back = -0.13f * VrSlide();
         const float gun_down = remington ? kRemingtonGunDown : 0.0f;
         Frame fr;
         std::memcpy(&fr, frame, sizeof(fr));
@@ -4282,6 +4294,8 @@ bool VrGrenadeAim(X86Context& ctx, uint32_t& matrix, uint32_t& vel) {
 }
 
 bool VrScopeAimPoint(float dist, float* world);  // below: the scope's line this far out, in the world
+bool VrReticleWay(float* w);                       // below: the reticle's line's way, in the world
+bool VrScopeAtEye();                               // below: the scope's eyepiece at an eye (aiming through it)
 
 }  // namespace game
 
@@ -4332,14 +4346,26 @@ void VrAimShot(X86Context& ctx) {
                 std::memcpy(b, Row(2), 12), std::memcpy(l, Row(0), 12), std::memcpy(u, Row(1), 12);
                 if (VrGunAim(b) && VrGunAim(l) && VrGunAim(u)) {
                     Normalize(b), Normalize(l), Normalize(u);
-                    if (pistol) {
-                        // a pistol: down its barrel as drawn (VrReticleTick's line), its scatter about it
+                    // every gun down the reticle's own line (a pistol's: its barrel as drawn), its scatter about it
+                    // (user 2026-12-04: the rifles hit a few degrees right of the reticle at range)
+                    float w[3];
+                    const float bb[3] = {b[0], b[1], b[2]};
+                    if (VrReticleWay(w) && w[0] * b[0] + w[1] * b[1] + w[2] * b[2] > 0.9f) {
+                        std::memcpy(b, w, 12);
+                        static int told_way = 0;
+                        if (told_way < 6) {
+                            told_way++;
+                            float dot = std::clamp(w[0] * bb[0] + w[1] * bb[1] + w[2] * bb[2], -1.0f, 1.0f);
+                            LOGR("vr gun: %s shot down the reticle's line, %.2f deg off the hand's", held.c_str(),
+                                 std::acos(dot) * 57.2958f);
+                        }
+                    } else if (pistol) {
                         float bm[16];
                         std::memcpy(bm, m, sizeof(bm));
                         if (VrGunMap(bm, true)) {
-                            float w[3] = {bm[8], bm[9], bm[10]};
-                            Normalize(w);
-                            if (w[0] * b[0] + w[1] * b[1] + w[2] * b[2] > 0.9f) std::memcpy(b, w, 12);
+                            float pw[3] = {bm[8], bm[9], bm[10]};
+                            Normalize(pw);
+                            if (pw[0] * b[0] + pw[1] * b[1] + pw[2] * b[2] > 0.9f) std::memcpy(b, pw, 12);
                         }
                     }
                     for (int i = 0; i < 3; i++) d[i] = b[i] + l[i] * sx + u[i] * sy;
@@ -4352,7 +4378,9 @@ void VrAimShot(X86Context& ctx) {
                          g_fire_mode.load(), sx, sy, spread, lean[0], lean[1]);
                 }
             }
-            if (std::string code = weapons::HeldCode(); code == "SNR" || code == "SN5") {
+            // (only with the scope at the eye, user 2026-12-04: every gun's shots on its reticle; held off the eye, the
+            // walther's go down the barrel's reticle like the rest)
+            if (std::string code = weapons::HeldCode(); (code == "SNR" || code == "SN5") && VrScopeAtEye()) {
                 // the WA2000: from the muzzle to where the scope's reticle looks 40 m out, no scatter (user
                 // 2026-11-29, still right of the reticle: the scope looks down the hand's frame, the drawn barrel
                 // sits turned in it, and the game's unscoped spread was kept)
@@ -4406,9 +4434,10 @@ namespace game {
 namespace {
 // the eyepiece's centre from the grip, in the gun's frame: up its y, back along +z, right along x; its glass's
 // radius (fitted to the WA2000 in the hand from headset shots, 2026-11-24; doubled, 2.2 to 4.4 cm, user 2026-12-04:
-// it had to be held too close to the eye)
+// it had to be held too close to the eye; then 70% smaller, 1.3 cm, user 2026-12-04: too big, unseen until far out;
+// then back to the first 2.2 cm, user: too small. Seen right up at the eye either way: VrScopeLens's kLensNear)
 struct ScopeFit {
-    float up = 0.14f, back = -0.04f, radius = 0.044f, side = -0.025f;
+    float up = 0.14f, back = -0.04f, radius = 0.022f, side = -0.025f;
 };
 const ScopeFit& Fit() {
     static const ScopeFit f = [] {
@@ -4507,6 +4536,36 @@ std::mutex g_ret_lock;
 float g_ret_off[3] = {0, kReticleUp, 0};
 float g_ret_dir[3] = {0, 0, -1};  // and its way in the hand's axes: the barrel as drawn for a pistol, else the hand's -z
 int64_t g_ret_ms = 0;
+
+// game thread: the reticle's line's way in the world, as VrReticleTick last drew it (false: none lately). The shots
+// take it (VrAimShot): every rifle hit a few degrees right of the reticle at range (user 2026-12-04), the shot down
+// the camera's axes turned onto the hand, the reticle down the posed gun's frame
+bool VrReticleWay(float* w) {
+    float A[9], p[3], off[3], way[3];
+    {
+        std::lock_guard lock(g_scope_lock);
+        if (NowMs() - g_scope_ms > 250) return false;
+        std::memcpy(A, g_scope_a, sizeof(A));
+        std::memcpy(p, g_scope_p, sizeof(p));
+    }
+    {
+        std::lock_guard lock(g_ret_lock);
+        if (NowMs() - g_ret_ms > 250) return false;
+        std::memcpy(off, g_ret_off, sizeof(off));
+        std::memcpy(way, g_ret_dir, sizeof(way));
+    }
+    float a[3], b[3], wa[3], wb[3];
+    for (int i = 0; i < 3; i++) {
+        a[i] = p[i] + A[i * 3] * off[0] + A[i * 3 + 1] * off[1] + A[i * 3 + 2] * off[2];
+        b[i] = a[i] + (A[i * 3] * way[0] + A[i * 3 + 1] * way[1] + A[i * 3 + 2] * way[2]) * 10.0f;
+    }
+    if (!VrLocalToWorld(a, wa) || !VrLocalToWorld(b, wb)) return false;
+    for (int i = 0; i < 3; i++) w[i] = wb[i] - wa[i];
+    float l = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    if (l < 1e-4f) return false;
+    for (int i = 0; i < 3; i++) w[i] /= l;
+    return true;
+}
 
 // game thread, each tick: the barrel's line (from the gun, kReticleFar out) through the game's line test, the one
 // that keeps the gun out of walls (0x1DAFF0: eax &from, ecx &to; the world *0x2D45D4, flags, an entity it passes
@@ -4721,6 +4780,19 @@ bool VrScopeWanted() {
     return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 0.5f * 0.5f;  // (within half a metre of the head)
 }
 
+// the eyepiece within 15 cm of the nearer eye: aimed through the scope (its shots on its crosshair, VrAimShot)
+bool VrScopeAtEye() {
+    float A[9], e[3];
+    if (!ScopeFrame(A, e)) return false;
+    for (int eye = 0; eye < 2; eye++) {
+        xr::EyeView ev;
+        if (!xr::RenderEye(eye, ev)) continue;
+        float d[3] = {e[0] - ev.pos[0], e[1] - ev.pos[1], e[2] - ev.pos[2]};
+        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 0.15f * 0.15f) return true;
+    }
+    return false;
+}
+
 bool VrScopeEye(xr::EyeView& ev) {
     float A[9], e[3];
     if (!ScopeFrame(A, e)) return false;
@@ -4744,16 +4816,30 @@ bool VrScopeLens(int eye, float* lens) {
                   2 * (xz - wy), 2 * (yz + wx), 1 - 2 * (xx + yy)};
     float d[3] = {e[0] - ev.pos[0], e[1] - ev.pos[1], e[2] - ev.pos[2]}, c[3];
     for (int i = 0; i < 3; i++) c[i] = R[0 * 3 + i] * d[0] + R[1 * 3 + i] * d[1] + R[2 * 3 + i] * d[2];
-    if (c[2] > -0.02f) return false;  // behind the eye, or at it
+    // the eyepiece at the eye or past it (user 2026-12-04: unseen until held far out, with the physical stock or
+    // without: on the shoulder the eyepiece sits at the eye): the glass is taken on down the scope's line to
+    // kLensNear in front of the eye, where it's drawn, as big as it would be there
+    constexpr float kLensNear = 0.04f;
+    float f[3];  // the scope's forward (its -z) in the eye's axes
+    for (int i = 0; i < 3; i++) f[i] = -(R[0 * 3 + i] * A[2] + R[1 * 3 + i] * A[5] + R[2 * 3 + i] * A[8]);
+    if (c[2] > -kLensNear) {
+        if (f[2] > -0.3f) return false;  // the scope not looking away from the eye
+        float s = (kLensNear + c[2]) / -f[2];
+        if (s > 0.25f) return false;  // well behind the eye
+        for (int i = 0; i < 3; i++) c[i] += f[i] * s;
+        static int told = 0;
+        if (told < 3) told++, LOGR("vr scope: eyepiece %.3f m before the eye's plane, the glass drawn %.2f m on", -(c[2] - f[2] * s), s);
+    }
     float tx = c[0] / -c[2], ty = c[1] / -c[2], tr = Fit().radius / -c[2];
     float l = ev.tan[0], r = ev.tan[1], u = ev.tan[2], dn = ev.tan[3];
     lens[0] = (tx - l) / (r - l);
     lens[1] = (u - ty) / (u - dn);
     lens[2] = tr / (r - l);
     lens[3] = tr / (u - dn);
-    // off the axis: the eye seen from the eyepiece against the scope's back (+z), dark past about 12 degrees
-    float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    float along = -(d[0] * A[2] + d[1] * A[5] + d[2] * A[8]) / len;
+    // off the axis: the eye seen from the glass against the scope's back (+z), dark past about 12 degrees (from the
+    // glass as drawn: an eyepiece behind the eye read as fully off)
+    float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+    float along = (c[0] * f[0] + c[1] * f[1] + c[2] * f[2]) / len;
     static const bool any = std::filesystem::exists(app::ExeDir() / "dev_scope_any");
     float off = std::acos(std::clamp(along, -1.0f, 1.0f)) * 180 / 3.14159265f;
     lens[4] = any ? 0.0f : std::clamp((off - 5) / 7, 0.0f, 1.0f);

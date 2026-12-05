@@ -8,7 +8,6 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInstaller;
 import android.content.res.ColorStateList;
 import android.content.Intent;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,7 +39,7 @@ import java.util.Locale;
 // adb: am start -n com.slimybirch.blackquest/.ondevice.BuildActivity -e run clean|resume [--ei jobs N] [-e hd 1]
 // (-e hd 1 alone converts the textures); --ez stay true stays on this screen
 public class BuildActivity extends Activity {
-    private TextView timer, updateText, access, game, hd, status, readout, logView;
+    private TextView timer, updateText, access, game, hd, status, readout;
     private LinearLayout working;  // the status, its bar and the readout: shown while a build, conversion or update runs
     private ProgressBar progress;
     private ScrollView scroll;
@@ -48,7 +47,6 @@ public class BuildActivity extends Activity {
     private Button play, update;
     private UpdateChecker.Release release;  // the newer release with an apk, or null
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private String lastTail = "";
     private boolean autoStarted;   // the first build was started by itself this time
     private boolean startedHere;   // a game build started from this screen: play when it's done
     private boolean wasRunning, wasActive;
@@ -104,7 +102,6 @@ public class BuildActivity extends Activity {
         updateText = new TextView(this);
         updateText.setTextSize(15);
         updateText.setVisibility(View.GONE);
-        root.addView(updateText);
 
         access = new TextView(this);
         game = new TextView(this);
@@ -140,12 +137,10 @@ public class BuildActivity extends Activity {
         row2.addView(withHd);
         root.addView(row2);
 
+        // the rest of the panel: the update's notes, scrolled when long (user 2026-12-04: no build log shown here, the
+        // bar, its count and time are enough; the log stays in files/logs)
         scroll = new ScrollView(this);
-        logView = new TextView(this);
-        logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextSize(11);
-        logView.setTextIsSelectable(true);
-        scroll.addView(logView);
+        scroll.addView(updateText);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
         handleIntent(getIntent(), true);
@@ -323,12 +318,6 @@ public class BuildActivity extends Activity {
             if (updating || !Updater.status.isEmpty() && !running) status.setText(Updater.status);
             else status.setText(Job.status.isEmpty() ? (ready ? "Ready." : "") : Job.status);
             showWork(running, updating);
-            String t = Job.tailText();
-            if (!t.equals(lastTail)) {
-                lastTail = t;
-                logView.setText(t + (Job.logPath.isEmpty() ? "" : "\nlog: " + Job.logPath));
-                scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-            }
             ticks++;
             handler.postDelayed(this, 500);
         }

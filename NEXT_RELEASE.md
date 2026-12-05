@@ -1,0 +1,8 @@
+- Headset launcher: its window opens twice as big, the update notes scroll in it; no build log shown (the bar, count and time stay)
+- Remington: shells go in at the receiver (the entrance moved up)
+- Shotguns: the hand on the pump no longer goes wrong after loading; the pump no longer slips, and a quick pump after a shot no longer throws out a live shell
+- Walther scope: seen with the eye right up to it, with or without the physical stock
+- M16+M203: working the M203 no longer takes the silencer off, and the silencer goes on and off reliably
+- M16+M203: the M203 fires only on a clear pull of its trigger (a resting finger fired it with the rifle)
+- Every gun: shots land on the barrel's reticle at range (rifles hit a few degrees right); the Walther on its scope's crosshair with the scope at the eye
+- M16+M203: the rifle sounds like a rifle again after a grenade; no stray M203 shell under the gun; the hand rides the M203's tube as it opens
