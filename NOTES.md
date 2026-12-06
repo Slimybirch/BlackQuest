@@ -3337,3 +3337,27 @@ the gun hand 0.06.
   skeleton). The extra mesh is now drawn only with posed bones (vulkan.cpp, moved).
 - The M16+M203's gripping off hand rides the tube forward as it opens (-0.13 x VrSlide, the shift block).
 - Remington's loading point another inch up (mid y 0.197). Walther glass back to 2.2 cm (user: too small).
+
+## 2026-12-04 night: the rifles' scatter is ours
+- The M16 still a little right at range (user). The last run's log had the reticle's line 0.00 deg off the hand's
+  (the shot and reticle agree), so the drift was the game's scatter: its own recoil walk in sustained fire, which
+  the running mean (lean) didn't take off. The long rifles (AK, G36C, M16, M16+M203, M249: IsLongRifle) now take
+  none of it: down the reticle's line, plus a cone of ours by the shot's place in a quick string (kStringGap 0.3 s):
+  1st none, 2nd-3rd within kBurstCone 0.15 deg, 4th on within kAutoCone 0.45 deg, even round the line. By how the
+  player fires, not the mode set (user). "shot N of a string, within D deg" (first 30). Kept: the one-handed
+  kOneHandSpread with no stock.
+
+### 2026-12-06: spent cases from the gun in the hand
+- User (TODO, 2026-12-01): cases came out of one place by the head. Found reading: the guns' anim trigger handler
+  (0x1E8A4C/0x1E8A6A, two trigger hashes, the "Shell Eject" pair, push 0/1) calls FUN_00162FE0 (ecx the case pool
+  [0x2D1990]+0x506D0, args the shooter, its weapon's data, the flag). It copies a locator matrix of the flat gun
+  ([[shooter+0x328]+0x50]+0x48, 0x5655C0 when none) and fills the first free of 14 slots (pool+0x30, 0x80 each):
+  +0 active, +0x10..+0x30 axes, +0x40 place (backed one frame along the velocity), +0x50 velocity (per second; its
+  sideways from the gun's forward and world up, its sizes from the weapon data +0x5C..+0x64, x [0x295C6C] with the
+  flag), +0x60 spin, +0x70 life, +0x74 shooter, +0x78, +0x7C. Drawn by FUN_00173650 from the frame (0x1EEAA5).
+- Fix (hooks.cpp ShellEject, [[hook]] 0x1636A0, after the slot is filled: ebx the slot, [ebp+8] the shooter): the
+  player's case's axes and place go through VrGunMap (flat gun → hand), its velocity is turned the same way (so the
+  gun's roll turns the throw) plus the gun hand's own velocity (VrHandWorld). Partners' cases untouched. Log:
+  "vr gun: <code> spent case out of its port, moved <m> to the hand, <m/s>" (first 12). Built, installed, not run.
+- Each gun's port is the game's own locator: a gun whose port is modelled on the left (TODO "ejection ports on the
+  wrong side") still throws left until that's done.

@@ -376,10 +376,18 @@ std::atomic<int> g_fire_mode{0};
 constexpr int kLeanShots = 10;  // the shots' lean, a running mean: of the first shots, then a tenth a shot
 // how much of the game's scatter a shot keeps, by gun and fire mode (user 2026-12-04: the long rifles a lot less in
 // single shot, a little less in burst, full auto as it was; the magnum far and accurate)
+bool IsLongRifle(const std::string& code) {
+    return code == "AK1" || code == "AK5" || code == "ASR" || code == "AS5" || code == "M16" || code == "M45" ||
+           code == "BNS" || code == "HVY" || code == "HV5";
+}
+// the long rifles' scatter is ours (user 2026-12-04, still a little right of the reticle at range: the game's own
+// scatter carries its recoil's drift, which its running mean didn't take off), by how the player fires, not the mode
+// set: a shot on its own (kStringGap since the last) goes down the reticle exactly; the 2nd and 3rd of a quick string
+// (a burst, or taps) within kBurstCone; the 4th on (held full auto) within kAutoCone. Even round the line: no drift
+constexpr float kStringGap = 0.3f;                    // s
+constexpr float kBurstCone = 0.15f, kAutoCone = 0.45f;  // degrees, the most a shot strays
 float SpreadScale(const std::string& code, int mode) {
-    const bool rifle = code == "AK1" || code == "AK5" || code == "ASR" || code == "AS5" || code == "M16" ||
-                       code == "M45" || code == "BNS" || code == "HVY" || code == "HV5";
-    if (rifle) return mode == 2 ? 0.25f : mode == 1 ? 0.7f : 1.0f;
+    if (IsLongRifle(code)) return 0.0f;  // (the game's scatter not used: ours, VrAimShot)
     if (code == "MGN" || code == "MG5") return 0.3f;
     return 1.0f;
 }
@@ -4369,6 +4377,23 @@ void VrAimShot(X86Context& ctx) {
                         }
                     }
                     for (int i = 0; i < 3; i++) d[i] = b[i] + l[i] * sx + u[i] * sy;
+                    if (IsLongRifle(held)) {
+                        // the rifles' own scatter: by the shot's place in a quick string (kStringGap)
+                        static int64_t last_ms = 0;
+                        static int in_string = 0;
+                        const int64_t now = SteadyMs();
+                        in_string = now - last_ms > int64_t(kStringGap * 1000) ? 1 : in_string + 1;
+                        last_ms = now;
+                        const float cone = in_string == 1 ? 0.0f : in_string <= 3 ? kBurstCone : kAutoCone;
+                        if (cone > 0) {
+                            static uint32_t seed = 0x2468ACE1u;
+                            auto rnd = [] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };
+                            const float a = rnd() * 6.2831853f, r = std::tan(std::sqrt(rnd()) * cone * 3.14159265f / 180);
+                            for (int i = 0; i < 3; i++) d[i] += (l[i] * std::cos(a) + u[i] * std::sin(a)) * r;
+                        }
+                        static int told_string = 0;
+                        if (told_string < 30) told_string++, LOGR("vr gun: %s shot %d of a string, within %.2f deg", held.c_str(), in_string, cone);
+                    }
                 }
                 Normalize(d);
                 static int told = 0;

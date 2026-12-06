@@ -323,6 +323,11 @@ call = "GunEffectStart"
 at = 0x1E285F
 call = "TracerStart"
 
+# blackquest: a spent case thrown out by the player's gun, moved to the gun in the hand (FUN_00162FE0, slot filled)
+[[hook]]
+at = 0x1636A0
+call = "ShellEject"
+
 [[hook]]
 at = 0x1E5FB7
 call = "RecoilDecay"

@@ -40,6 +40,7 @@ void VrGunFrame(X86Context& ctx);  // vr_gun.cpp
 bool VrGunInHand();
 bool VrGunAway();
 bool VrGunMap(float* m, bool axes);
+bool VrHandWorld(int hand, float* pos, float* vel);  // vr_gun.cpp: the gun hand's motion, for its spent cases
 void VrFireMode(int mode);  // vr_gun.cpp: the held gun's fire mode, for its shots' scatter
 void EspCamera();  // esp.cpp
 }
@@ -317,6 +318,33 @@ void TracerStart(X86Context& ctx, uint8_t*) {
     std::memcpy(HostPtr(copy), HostPtr(ctx.eax), 16);
     ctx.eax = copy;
     OnGun(copy, true);
+}
+
+// A spent case thrown out (the guns' "Shell Eject" anim trigger → FUN_00162FE0, here after its slot is filled; ebx
+// the slot, [ebp+8] the shooter). The game takes the case from a locator of its flat gun, so in vr they all came
+// out of one place by the head (user 2026-12-01): the case's frame, place and throw are moved with the gun to the
+// hand (each gun's own locator, so its own port and the way it faces, the gun's roll included), plus the hand's
+// own motion. Slot: +0x10..+0x30 its axes, +0x40 where it is, +0x50 its velocity (per second)
+void ShellEject(X86Context& ctx, uint8_t*) {
+    if (stereo::Eyes() != 2 || R32(ctx.ebp + 8) != Player()) return;
+    const uint32_t slot = ctx.ebx;
+    float m[16], v[16] = {}, was[3];
+    std::memcpy(m, &G<float>(slot + 0x10), 64);
+    std::memcpy(was, m + 12, 12);
+    std::memcpy(v, &G<float>(slot + 0x50), 12);
+    if (!game::VrGunMap(m, true) || !game::VrGunMap(v, true)) return;
+    float hp[3], hv[3];
+    if (game::VrHandWorld(1, hp, hv))
+        for (int i = 0; i < 3; i++) v[i] += hv[i];
+    std::memcpy(&G<float>(slot + 0x10), m, 64);
+    std::memcpy(&G<float>(slot + 0x50), v, 12);
+    static int told = 0;
+    if (told < 12) {
+        told++;
+        const float d[3] = {m[12] - was[0], m[13] - was[1], m[14] - was[2]};
+        LOGR("vr gun: %s spent case out of its port, moved %.2f m to the hand, %.1f m/s", weapons::HeldCode().c_str(),
+             std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+    }
 }
 
 constexpr uint32_t kFromTracerA = 0x1DBAAB;  // return addresses of the two tracers

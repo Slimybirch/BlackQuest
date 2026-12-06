@@ -12,6 +12,8 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] Spent cases fly out of each gun's own ejection port in the hand, out the way the port faces (tilt the gun: they follow), carried with a swing of the gun; none from a fixed place by the head (confirm)
+- [ ] Rifles: single shots dead on the reticle at range in any mode, bursts barely looser, held full auto a little; no drift right (confirm)
 - [ ] M16+M203: after a grenade the rifle sounds like the rifle; the off hand moves with the M203's tube as it opens (confirm)
 - [ ] M16+M203: loading and shutting the M203 by the muzzle never takes the silencer off; gripping the barrel's end puts it on, gripping the silencer takes it off (confirm)
 - [ ] M16+M203: firing the rifle never fires the M203 (its trigger needs a clear press), no M203 sound or reload after rifle shots (confirm)

@@ -500,7 +500,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [ ] the invisible fence that blocks the path (HD off; S:\BlackQuest_videos6-12-01\PLAN.md item 4)
 - [x] (2026-12-02) magnum's "barrel's end from the muzzle" log: the tip finder took bone 75, the magnum's barrel is 111
       (BarrelRoot shared with LogBarrel): the next log to check
-- [ ] spent shells (user 2026-12-01): ejected from a fixed place now; they should leave each gun's ejection port as
+- [x] (built 2026-12-06, hooks.cpp ShellEject) spent shells (user 2026-12-01): ejected from a fixed place now; they should leave each gun's ejection port as
       drawn in the hand, flying out the way the port faces, moving with the gun
 - [ ] ejection ports on the wrong side (user 2026-12-01): every gun whose port is modelled on the left (the AK's,
       see "later" above; check each gun) mirrored to the right as the real gun has it, with its ejection to match
