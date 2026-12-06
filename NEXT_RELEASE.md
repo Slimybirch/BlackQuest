@@ -1,2 +1,0 @@
-- Rifles: no drift off the reticle; a single shot dead on in any mode, a quick string a tiny bit looser, held full auto a little more
-- Spent cases fly out of each gun's own ejection port in your hand, not from one place by your head
