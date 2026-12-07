@@ -1023,6 +1023,11 @@ void DevReloadScript(const std::string& code, int state, float yaw, float pitch,
     }
 }
 
+// the held shotgun's in its semi-auto (ours: it cycles itself, its case out at the shot); game thread
+std::atomic<bool> g_shotgun_semi{false};
+bool VrShotgunSemi() { return g_shotgun_semi.load(std::memory_order_relaxed); }
+void VrShotgunCaseOut(bool live);  // hooks.cpp: the case out of the port as the pump opens
+
 void VrReloadTick() {
     static std::string code;
     // the dev markers' timers and one-shots, from each gun's switch (dev_give cycles guns in one run)
@@ -1148,7 +1153,9 @@ void VrReloadTick() {
         level_t = t;
         if (t >= 0 && t < 30 && !seen.count(code)) {
             seen.insert(code);
-            if (!clip && !g_pending && reserve && g_state == 0 && !g_racking) {
+            // (not a launcher: loaded a round at a time by hand. The M203's parts come in only once it's fired empty,
+            // which read as first held empty: refilled under the held trigger it fired twice, 35 ms apart)
+            if (!g_parts.launcher && !clip && !g_pending && reserve && g_state == 0 && !g_racking) {
                 clip = uint16_t(std::min<uint32_t>(reserve, a.size));
                 reserve = uint16_t(reserve - clip);
                 g_locked = g_spent = false, g_slide = 0;
@@ -1192,6 +1199,7 @@ void VrReloadTick() {
     // the SPAS in semi-auto fires as fast as the trigger's pulled (user): the game holds the next shot off on the
     // weapon's own clock at +0xDC, set to the kind's interval at a shot (its +0x20: the SPAS 1.315 s, the
     // remington 1.67) and counting down; the trigger let go, that clock is cleared, so the next pull fires at once
+    g_shotgun_semi.store(g_parts.shells && !g_parts.launcher && semi[code], std::memory_order_relaxed);
     if (g_parts.shells && semi[code] && !VrFireHeld() && G<float>(a.ctrl + kCtrlShotClock) > 0) {
         LOG_FIRST(6, "vr reload: %s shot clock %.2f cleared (trigger let go)", code.c_str(), G<float>(a.ctrl + kCtrlShotClock));
         G<float>(a.ctrl + kCtrlShotClock) = 0;
@@ -1906,8 +1914,9 @@ void VrReloadTick() {
         if (!pump_counted) g_rack_from = tube ? std::min(g_rack_from, along) : std::max(g_rack_from, along);
         float pull = std::clamp(dir * (g_rack_from - along) / stroke, 0.0f, 1.0f);
         // (the slack: drawn and counted from past it, a pump's only; once open, back in at once)
-        if (!tube && !pump_counted)
-            pull = std::clamp((dir * (g_rack_from - along) - kPumpSlack) / (stroke - kPumpSlack), 0.0f, 1.0f);
+        // (a tube doesn't move at all till the shove opens it: user 2026-12-06, it still slid with the hand)
+        if (!pump_counted)
+            pull = tube ? 0.0f : std::clamp((dir * (g_rack_from - along) - kPumpSlack) / (stroke - kPumpSlack), 0.0f, 1.0f);
         g_slide = pull;
         // a tube opens with a pump's push (user 2026-11-26: the m203 took a 13 cm shove): kPumpStroke at kPumpSpeed,
         // then it runs open the rest of its travel
@@ -1915,7 +1924,11 @@ void VrReloadTick() {
         if (!pump_counted && far_enough && dir * back_speed >= kPumpSpeed) {
             // open: a live round in the chamber is thrown out, the rest wait in the tube for it to close
             pump_counted = true;
-            if (tube) g_rack_from = along + dir * stroke, g_slide = 1;  // the hand's place now its open end
+            // (a shotgun's case out of its port as it opens, not at the shot: user 2026-12-06. The spent one the shot
+            // left, or a live shell thrown out)
+            if (!tube && g_parts.shells) VrShotgunCaseOut(!shot_ms && !g_spent && clip > 0);
+            if (tube) g_rack_from = along + dir * stroke, g_slide = 1, pull = 1.0f;  // the hand's place now its open end
+            // (pull 1: open now, not read as shut below in the same tick: user 2026-12-06, it shut at once)
             if (tube && code == "B203") VrM203CaseOut();  // the fired round's case drops out of the tube's back
             // (a shot not yet settled, shot_ms: the game's own pump not seen yet, the chamber's spent all the same.
             // The user's quick pumps after a shot threw out a live shell each, 2026-12-04's log)

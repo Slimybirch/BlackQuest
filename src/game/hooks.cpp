@@ -1,5 +1,6 @@
 // Hooks for default.xbe
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <set>
 #include <string>
@@ -31,7 +32,7 @@ void ViewScale(float xy);
 void SceneDraws(int kind);
 }
 
-namespace weapons { std::string HeldCode(); }  // weapons.cpp
+namespace weapons { std::string HeldCode(); uint32_t InvBusy(); }  // weapons.cpp
 namespace game {
 bool VrFireHeld();     // vr_body.cpp: the fire trigger is held
 bool VrShoulderSwitching();  // vr_body.cpp: a weapon switch over the shoulder just began
@@ -41,6 +42,8 @@ bool VrGunInHand();
 bool VrGunAway();
 bool VrGunMap(float* m, bool axes);
 bool VrHandWorld(int hand, float* pos, float* vel);  // vr_gun.cpp: the gun hand's motion, for its spent cases
+bool VrShellPort(float* pos, float* axes, float* out);  // vr_gun.cpp: the held gun's ejection port
+bool VrPlayerWorld(float* eye, float* fwd, float* floor_y);  // vr_gun.cpp
 void VrFireMode(int mode);  // vr_gun.cpp: the held gun's fire mode, for its shots' scatter
 void EspCamera();  // esp.cpp
 }
@@ -320,30 +323,154 @@ void TracerStart(X86Context& ctx, uint8_t*) {
     OnGun(copy, true);
 }
 
-// A spent case thrown out (the guns' "Shell Eject" anim trigger → FUN_00162FE0, here after its slot is filled; ebx
-// the slot, [ebp+8] the shooter). The game takes the case from a locator of its flat gun, so in vr they all came
-// out of one place by the head (user 2026-12-01): the case's frame, place and throw are moved with the gun to the
-// hand (each gun's own locator, so its own port and the way it faces, the gun's roll included), plus the hand's
-// own motion. Slot: +0x10..+0x30 its axes, +0x40 where it is, +0x50 its velocity (per second)
+// a shotgun's case held from its shot till the pump opens: the game's spawn's arguments (the shooter, its weapon's
+// case data, the flag) kept to throw it then (game thread)
+static uint32_t g_case_actor = 0, g_case_data = 0, g_case_flag = 0;
+static std::string g_case_code;
+static bool g_case_held = false, g_case_ours = false;
+static std::atomic<int> g_case_spent_req{0}, g_case_live_req{0};
+namespace game {
+bool VrShotgunSemi();  // vr_reload.cpp
+// game thread (vr_reload.cpp): the pump opened: the held case out, or a live shell thrown out
+void VrShotgunCaseOut(bool live) { (live ? g_case_live_req : g_case_spent_req).fetch_add(1); }
+}  // namespace game
+// game thread, the weapons' tick: a requested case thrown with the game's own spawn (FUN_00162FE0, ecx the pool
+// [0x2D1990]+0x506D0, as the anim trigger's handler calls it at 0x1E8A94); ShellEject then puts it at the port
+void ShellCaseTick(X86Context& ctx) {
+    const bool spent = g_case_spent_req.exchange(0) > 0, live = g_case_live_req.exchange(0) > 0;
+    if (!spent && !live) return;
+    const bool go = (spent && g_case_held) || live;
+    g_case_held = false;
+    const uint32_t world = R32(0x2D1990);
+    if (!go || !world || !g_case_actor || g_case_actor != Player() || g_case_code != weapons::HeldCode()) return;
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx, esi = ctx.esi;
+    ctx.ecx = world + 0x506D0;
+    g_case_ours = true;
+    CallGuest(ctx, 0x162FE0, {g_case_actor, g_case_data, g_case_flag});
+    g_case_ours = false;
+    ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx, ctx.esi = esi;
+    static int told = 0;
+    if (told++ < 6) LOGR("vr gun: %s case out as the pump opened (%s)", g_case_code.c_str(), live ? "a live shell" : "spent");
+}
+
+// A case landing (FUN_00162F20, stdcall: the pool, the slot, its matrix; eax the ground cell): filed into one of the
+// cell's three stores by (kind - 1) / 2, each store drawn with the pool's model +0x37B4 + 8 x store, while a flying
+// case is drawn with +0x37B0 + 4 x kind. Kinds 2 and 4 so landed as another gun's case (user 2026-12-06: the AK's
+// as shotgun shells, the shotgun's as the AK's). Ours (in the world: no shooter) go to the store drawn with the model
+// they flew with (the pointers compared), or aren't kept if none is
+X86_EXTERN_FUNC(__imp__sub_00162F20);
+X86_FUNC(sub_00162F20) {
+    const uint32_t pool = R32(ctx.esp + 4), slot = R32(ctx.esp + 8);
+    if (pool && slot && !R32(slot + 0x74) && stereo::Eyes() == 2) {
+        const uint8_t kind = G<uint8_t>(slot + 0x78);
+        const uint32_t flying = kind < 6 ? R32(pool + 0x37B0 + 4u * kind) : 0;
+        int store = -1;
+        for (int g = 0; g < 3 && flying; g++)
+            if (R32(pool + 0x37B4 + 8u * g) == flying) store = g;
+        static int told = 0;
+        if (store < 0) {
+            if (told++ < 8) LOGR("vr gun: a case of kind %u landed: no ground store draws its model, not kept", kind);
+            ctx.esp += 16;  // (ret 0x0C: the return and the three arguments)
+            return;
+        }
+        if (store * 2 + 1 != kind) {
+            if (told++ < 8) LOGR("vr gun: a case of kind %u landed: kept as kind %d (the same model)", kind, store * 2 + 1);
+            G<uint8_t>(slot + 0x78) = uint8_t(store * 2 + 1);
+        }
+    }
+    __imp__sub_00162F20(ctx, base);
+}
+
+// a case followed after it's thrown (its place every 0.1 s for 0.5 s, from the weapons' tick): it should leave the
+// port and fall in the world, its shooter still 0
+static uint32_t g_track_slot = 0;
+static int64_t g_track_ms = 0;
+static int g_track_step = 0;
+static int64_t SteadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+void ShellTrackTick() {
+    if (!g_track_slot) return;
+    const int64_t t = SteadyNowMs() - g_track_ms;
+    if (t < g_track_step * 100) return;
+    const float* p = &G<float>(g_track_slot + 0x40);
+    LOGR("vr gun: case +%lld ms: in use %u, at %.2f %.2f %.2f, shooter %08X", (long long)t, R32(g_track_slot), p[0], p[1],
+         p[2], R32(g_track_slot + 0x74));
+    if (++g_track_step > 5) g_track_slot = 0;
+}
+
+// A spent case thrown out (the guns' "Shell Eject" anim trigger -> FUN_00162FE0, here at 0x1636C1, after the slot's
+// last store: ebx the slot, 0 when none was free, [ebp+8] the shooter. At 0x1636A0, the first tries, the game's own
+// stores of +0x74 and +0x78 came after ours and undid them: the case stayed in the shooter's frame). The game keeps a flying case relative to its shooter (+0x74: FUN_0016BAA0 steps it
+// in the world through 0x1C6060's matrix of the shooter, FUN_00173650 draws it through the same), from a locator of
+// its flat gun: in vr nowhere near the gun in the hand (user 2026-12-06: none seen coming out). The player's case
+// now leaves the port of the gun as drawn (vr_gun.cpp VrShellPort: each gun's own, from its model), in the world
+// (no shooter: the identity path), the way the port faces at the game's speed plus the gun hand's motion. The
+// M203's own case (in its fire, busy 0xC, or another kind of case than the rifle's) is dropped: ours falls out of the
+// opened tube. Slot: +0 in use, +0x10..+0x30 its axes, +0x40 where it is, +0x50 its velocity (per second), +0x74
+// the shooter, +0x78 the kind of case
 void ShellEject(X86Context& ctx, uint8_t*) {
-    if (stereo::Eyes() != 2 || R32(ctx.ebp + 8) != Player()) return;
+    if (!ctx.ebx || stereo::Eyes() != 2 || R32(ctx.ebp + 8) != Player()) return;
     const uint32_t slot = ctx.ebx;
-    float m[16], v[16] = {}, was[3];
-    std::memcpy(m, &G<float>(slot + 0x10), 64);
-    std::memcpy(was, m + 12, 12);
+    const std::string code = weapons::HeldCode();
+    const uint8_t kind = G<uint8_t>(slot + 0x78);
+    if (code == "BNS") {
+        static int rifle_kind = -1;
+        const bool m203 = weapons::InvBusy() == 0xC || (rifle_kind >= 0 && kind != rifle_kind);
+        if (m203) {
+            W32(slot, 0);
+            static int told_m203 = 0;
+            if (told_m203++ < 6) LOGR("vr gun: the game's M203 case dropped (kind %u; ours leaves the opened tube)", kind);
+            return;
+        }
+        rifle_kind = kind;
+    }
+    // a shotgun's case: out as its pump's worked (vr_reload.cpp VrShotgunCaseOut, then ShellCaseTick throws it with
+    // the game's own spawn), not at the shot (user 2026-12-06); semi-auto (ours) cycles itself: at the shot
+    const bool shotgun = code == "SHG" || code == "SH5" || code == "RM1" || code == "RM5";
+    if (shotgun) {
+        g_case_actor = R32(ctx.ebp + 8), g_case_data = R32(ctx.ebp + 0xC), g_case_flag = G<uint8_t>(ctx.ebp + 0x10);
+        g_case_code = code;
+        if (!g_case_ours && !game::VrShotgunSemi()) {
+            W32(slot, 0);
+            g_case_held = true;
+            static int told_hold = 0;
+            if (told_hold++ < 6) LOGR("vr gun: %s case held for the pump", code.c_str());
+            return;
+        }
+    }
+    float pos[3], axes[12], out[3], v[3];
+    for (int r = 0; r < 3; r++) std::memcpy(axes + r * 4, &G<float>(slot + 0x10 + r * 16), 16);
+    if (!game::VrShellPort(pos, axes, out)) {
+        static int told_none = 0;
+        if (told_none++ < 6) LOGR("vr gun: %s spent case: no port drawn, left as the game has it", code.c_str());
+        return;
+    }
     std::memcpy(v, &G<float>(slot + 0x50), 12);
-    if (!game::VrGunMap(m, true) || !game::VrGunMap(v, true)) return;
-    float hp[3], hv[3];
-    if (game::VrHandWorld(1, hp, hv))
-        for (int i = 0; i < 3; i++) v[i] += hv[i];
-    std::memcpy(&G<float>(slot + 0x10), m, 64);
+    const float speed = std::clamp(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), 1.5f, 3.5f);
+    float hp[3], hv[3] = {};
+    if (!game::VrHandWorld(1, hp, hv)) hv[0] = hv[1] = hv[2] = 0;
+    for (int i = 0; i < 3; i++) v[i] = out[i] * speed + hv[i];
+    for (int r = 0; r < 3; r++) std::memcpy(&G<float>(slot + 0x10 + r * 16), axes + r * 4, 12);
+    std::memcpy(&G<float>(slot + 0x40), pos, 12);
     std::memcpy(&G<float>(slot + 0x50), v, 12);
+    W32(slot + 0x74, 0);  // in the world, not the shooter's frame
+    // (the first few: followed for half a second, ShellTrackTick)
+    static int tracked = 0;
+    if (tracked < 3 && !g_track_slot) tracked++, g_track_slot = slot, g_track_ms = SteadyNowMs(), g_track_step = 0;
     static int told = 0;
     if (told < 12) {
         told++;
-        const float d[3] = {m[12] - was[0], m[13] - was[1], m[14] - was[2]};
-        LOGR("vr gun: %s spent case out of its port, moved %.2f m to the hand, %.1f m/s", weapons::HeldCode().c_str(),
-             std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+        float eye[3], fwd[3], fy, hand[3], hvel[3];
+        float d = -1, dh = -1;
+        if (game::VrPlayerWorld(eye, fwd, &fy))
+            d = std::sqrt((pos[0] - eye[0]) * (pos[0] - eye[0]) + (pos[1] - eye[1]) * (pos[1] - eye[1]) +
+                          (pos[2] - eye[2]) * (pos[2] - eye[2]));
+        if (game::VrHandWorld(1, hand, hvel))
+            dh = std::sqrt((pos[0] - hand[0]) * (pos[0] - hand[0]) + (pos[1] - hand[1]) * (pos[1] - hand[1]) +
+                           (pos[2] - hand[2]) * (pos[2] - hand[2]));
+        LOGR("vr gun: %s spent case out of its port (kind %u), %.2f m from the eye, %.2f m from the gun hand, %.1f m/s",
+             code.c_str(), kind, d, dh, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
     }
 }
 
@@ -620,6 +747,23 @@ static void SkipInspection(uint32_t ac) {
         static int bns = 0;
         if (name != last && bns < 120 && weapons::HeldCode() == "BNS") bns++, LOGR("weapons: BNS clip %s", name.c_str());
         last = name;
+    }
+    // the M203's fire clip (FP_bns_S_126, 2.8 s after each grenade: user 2026-12-06, still played): run to its end
+    if (name == "FP_bns_S_126") {
+        uint32_t pl = R32(ac + kAnimClip);
+        float total, t;
+        bool total_int, t_int;
+        if (pl >= 0x80000000u && pl < 0x84000000u && AnimNum(pl + 0x1C, total, total_int) && AnimNum(pl + 0x14, t, t_int) &&
+            total > 1 && total < 20000 && t < total - 1) {
+            const float end = total - 1;
+            for (uint32_t off : {0x14u, 0x18u}) {
+                if (t_int) W32(pl + off, uint32_t(end));
+                else std::memcpy(HostPtr(pl + off), &end, 4);
+            }
+            static int told = 0;
+            if (told++ < 10) LOGR("weapons: the M203's fire clip run to its end (%.0f of %.0f)", t, total);
+        }
+        return;
     }
     if (name.size() < 7 || name.compare(0, 3, "FP_") != 0 || name.compare(name.size() - 6, 6, "_S_001") != 0) return;
     auto heap = [](uint32_t a) { return a >= 0x80000000u && a < 0x84000000u; };

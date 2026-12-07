@@ -3361,3 +3361,127 @@ the gun hand 0.06.
   "vr gun: <code> spent case out of its port, moved <m> to the hand, <m/s>" (first 12). Built, installed, not run.
 - Each gun's port is the game's own locator: a gun whose port is modelled on the left (TODO "ejection ports on the
   wrong side") still throws left until that's done.
+
+### 2026-12-06: the restart after an update, seen
+- The v0.5.6 headset build updated to v0.5.7 by its Update (logcat, 13:02:22): UpdatedReceiver's own start of
+  BuildActivity was `BAL_BLOCK` ("Background activity launch blocked", proc state FOREGROUND_SERVICE), its BuildService
+  start allowed (PACKAGE_REPLACED); the launcher still came up 50 ms later, `BAL_ALLOW_PENDING_INTENT` from uid 1000
+  (the install session's status PendingIntent to BuildActivity), and at 13:08 counted down into the game. So the
+  launcher's return rests on that PendingIntent, not the receiver's start. "The launcher didn't open" before: the
+  headset had the PC build (no launcher; its update notice points at the PC Builder).
+
+### 2026-12-06: the M203 fired silent; a picked-up AK took no silencer
+- M203 (user: no sound when it fires). The bank bg1_bns.db has no launch sample (bg1_bnsLF, bg1_m16sLF, M16Cock0,
+  M16Ld0/1, M16UnLd0, FireSelect, Grdlch-Ld0), so the shot's sound is picked from the "fired" byte +0x10A (set at
+  0x1EFE7D on the secondary fire; read at 0x1ECAFB / 0x1ECFA0) after the tick: v0.5.6 cleared it in the same tick the
+  game asked for its reload (anim 2, skipped), so the launch went silent. Now the clear (and the hud's 0x147FD0) waits
+  0.45 s (weapons.cpp g_m203_clear_w). Log: "BNS's m203 fired byte cleared after its shot's sound".
+- AK silencer (user: picked one up, gripped the barrel's end, nothing). The log has no "vr silencer" line with AK1:
+  ownership was by gun type, and only the Glock's had been on. Now any silencer had (a type's been on, or a level's
+  suppressor pickup taken: 0x1BED90 with pickup+0x140 == 4, VrSilencerPicked) lets every gun that takes one have it
+  put on. A grip at the barrel's end with none had logs "no silencer picked up yet".
+
+### 2026-12-06 later: cases from the port; the M203's after-fire; silencers per gun again
+- Cases (user: none seen coming out, they're on the ground; M16, AK, Glock). The log's "moved 8.96 / 16.05 / 2.43 m to
+  the hand": the game's "Shell Eject" locator (the flat gun's, [[shooter+0x328]+0x50]+0x48) isn't by the head in vr,
+  so mapping it with VrGunMap threw them metres off. Now vr_gun.cpp VrShellPort: the port from the gun as drawn
+  (VrGunLocal: the grip kGrips back/down from the muzzle; the port ahead/up of it by kind: pistol 3/7.5 cm, smg
+  6/7.5, shotgun 9/6, rifle 7/7.5; 1.5 cm right), out right 0.85, up 0.45, back 0.25 at the game's speed (1.5-3.5
+  m/s) plus the hand's. Revolvers left alone. Log: "spent case out of its port, N m from the eye".
+- The round under the M16+M203 (user's video 2026-12-04 22:43, 2-4 s: a white case with a dark band and brass base
+  rolling on the floor under the gun): the game's own spent M203 case from that same casing system. Cases spawned
+  while the inventory is busy 0xC (the M203's fire) are dropped (slot +0 = 0); ours leaves the opened tube.
+- The M203's fire animation (busy 0xC, clip FP_bns_S_126, 2.8 s after each grenade, user): 0.2 s after the shot,
+  busy and the anim go to 0 (weapons.cpp g_m203_busy_at); the fired byte still clears at 0.45 s.
+- The tube after a shot (user: slippery): pump_need locks the hand on the tube at once and it followed every move;
+  now kTubeSlack 3 cm before it moves at all, and it opens only on the pump's shove (7 cm at 0.5 m/s), as before.
+- Silencers per gun type again (user: a silencer is for its gun, or the one you start with): owned when on, or a
+  suppressor pickup's type (pickup +0x148, logged against the held gun's: "picked up for type N (the gun in hand's
+  M)" to confirm the field). A grip with none for that type logs "no silencer for this gun (type N)".
+
+### 2026-12-06 later still: why that round of fixes missed (user: none fixed)
+- The build ran (its "spent case out of its port" lines), but:
+  - cases: "0.14 m from the eye": VrGunLocal is the room's local space and VrLocalToWorld takes the head-relative kind,
+    so the port landed at the face. Now VrShellPort works from the gun hand's own axes in the world (VrHandAxesWorld,
+    VrHandFrameWorld's way with the controller's right too).
+  - the M203's after-fire and fired byte: their log lines were LOG_FIRST, which writes at Info: not in black.log, so
+    whether they ran isn't known. Now LOGR, with the busy value seen at 0.2 s; and the fire clip FP_bns_S_126 is run
+    to its end as it starts (SkipInspection: its player's time to its length), whatever busy does.
+  - the tube: 3 cm of slack still let it slide; now it doesn't move at all until the shove has opened it.
+  - the round under the gun: not the casing system. The log: "magazine bone 96 of mesh 6966: 131 vertices, middle
+    0.001 -0.239 0.029": GrenadeShell 96 carries the game's own grenade, at rest 24 cm under the gun, put "in the
+    barrel" with ours each time 96 was posed so. Ours is on bone 123 now (kM203RoundBone, taking 96's pose after
+    every posing: M203Bones in VrPoseGun and VrHandMag); 96 collapsed. (NOTES' "GrenadeShell 96 has no mesh" was wrong.)
+
+### 2026-12-06 night: the case pool's frame; ports from the models; the tube shut at once
+- Read: a case slot's +0x74 is its shooter. FUN_0016BAA0 (the pool's step) takes +0x40/+0x50 through 0x1C6060's
+  matrix of the shooter (0x12600 the point, 0x12450 back), and FUN_00173650 draws it the same way (0x1C6060, then
+  0x14DE0 the slot's matrix by it); with +0x74 0 both use the identity. So a flying case is in its shooter's frame:
+  why the world positions of the last two tries landed metres off or out of sight (log: 0.48 m from the eye, none
+  seen). Now ShellEject writes the case in the world and +0x74 = 0.
+- Ports (vr_gun.cpp PortOf/NotePort/VrShellPort): each gun's port and way in its model, on BarrelRoot, noted as drawn
+  (VrPoseGun) in the gun hand's axes and put in the world from that hand on the game thread (VrHandAxesWorld). AK
+  +x (the left, as modelled, with its carrier), M16/M203 the dust cover (bone 90, -x), Beretta/Glock out of the
+  slide's top, P90 down behind the grip, M249 our right side's port cover, the rest the receiver's right side.
+  The game's M203 case (busy 0xC, or a kind of case other than the rifle's last) dropped. Log: "spent case out of
+  its port (kind K), N m from the eye, M m from the gun hand".
+- The M203's tube opened and shut in the same tick ("pump open" then "pumped" 1 ms later, every try): the shut test
+  read the tube's pull of 0 (held still till opened); pull is 1 the tick it opens now.
+- The after-fire clip: run to its end (log "fire clip run to its end (1 of 169)"; busy 0 by 0.2 s).
+
+### 2026-12-06 night: tested in the headset (dev hands), and the hook moved
+- The real reason no case was ever seen: ShellEject's hook at 0x1636A0 ran before the spawn's own last stores
+  (0x1636A6 +0x74 the shooter, 0x1636B5 +0x78 the kind, 0x1636BE +0x7C), so +0x74 = 0 was undone every time and the
+  world place was read in the shooter's frame (log: "shooter 816AF1B0" right after it was set 0; "kind 0" stale).
+  [[hook]] now at 0x1636C1 (after them; also where the spawn jumps with no free slot, ebx 0: skipped).
+- Tested (dev_autostart, dev_mission 0, dev_fakehands, dev_firehold, dev_give, then the M203 with dev_lefton,
+  dev_shells, dev_altfire 300; screenrecord on the headset, frames read here):
+  - cases: "shooter 00000000", kind 4, 0.44-0.62 m from the eye at the port, falling 1.5 m in 0.5 s (ShellTrackTick's
+    "case +N ms" lines, the first three of a run); the M16 held side on (dev_fakehands_right): brass cases seen leaving
+    the receiver by the carry handle and flying up and back, frame by frame.
+  - VrHandAxesWorld no longer needs xr::Hands (HandInCamera has the pose, dev hands' too): with the controllers asleep
+    it had failed ("no port drawn").
+  - M203, three cycles: fired, "fire clip run to its end (1 of 169)", busy 0 by 0.2 s, the tube held; opened ("pump
+    open", no instant "pumped"), the grenade in, shut ("pumped, clip 1"), fired again. No round under the gun in a
+    12 s recording across a cycle. The game's own M203 case never spawned (its trigger was in the skipped clip).
+- Fixed after (launchers kept out of the level-start load; not run): at the level's start (the first ~18 s) a held M203 trigger fired twice 35 ms apart: the first
+  shot emptied it and the level-start load ("B203 empty at the level's start: loaded 1") refilled it under the held
+  trigger (dev_altfire holds 300 ms).
+
+### 2026-12-06 night: landed cases kept their kind; shotgun cases on the pump (built, not run: the user tests)
+- Landing (user: the AK's cases became shotgun shells on the ground, the shotgun's AK cases; the pistol's right):
+  FUN_0016BAA0 hands a landed case to FUN_00162F20 (stdcall: pool, slot, matrix; eax the ground cell), which files it
+  in the cell's store (kind - 1) / 2 (cell +0xC10/+0xC13 counts, 32 each); FUN_00173650's second loop draws store g
+  with the pool's model +0x37B4 + 8g, while a flying case's is +0x37B0 + 4 x kind. So kinds 2/4 land as 1/3's model.
+  hooks.cpp sub_00162F20: ours (shooter 0) go to the store drawn with the very model they flew with (pointers
+  compared; kind set to 2g + 1), or aren't kept if no store has it. Log: "landed: kept as kind N" / "not kept".
+- Shotguns (user: a case only when pumped by hand): ShellEject holds the shot's case (slot freed, the spawn's
+  arguments kept); vr_reload.cpp's pump opening calls VrShotgunCaseOut (spent, or a live shell thrown out) and
+  ShellCaseTick (the weapons' tick) calls the game's spawn 0x162FE0 itself (ecx the pool), which ShellEject then puts
+  at the port. The SPAS in our semi-auto throws its case at the shot (VrShotgunSemi).
+
+### 2026-12-06 night: the grenade launcher held along its tube; the Walther's off hand looked into
+- GRL gripped (user: held like a pistol grip): vr_gun.cpp grl_tube: the AK's fore-end turn (kAkInGun, B = F R Q F)
+  with the palm left where the game's hand had it (then moved back kLauncherOffBack as before). Built, not run.
+- Walther off hand (user: "rotated a few degrees to the left", wrong again): every "walther off hand drawn" log since
+  the M16 hold went in (2026-12-02 22:43, the build the user confirmed) through today reads the same: palm 0.04 0.99
+  0.11, thumb side -0.55 0.12 -0.82, fingers 0.91 0.01 -0.41 in the gun's axes. The hand bone hasn't turned; since then
+  only its fingers changed (v0.5.5: FindFingers' order, LayOddFinger for the middle finger) and the arms' elbow ways.
+  Gunstock off in the user's settings. Asked the user which hand and which way.
+- The user: the fore-end hand. Turned back 6 deg to the right about the gun's up (kWaltherHandTurn, vr_gun.cpp:
+  M = F R Rq Rᵀ F before the hand's turn, the palm kept at the fore-grip): the log should read its fingers about
+  0.95 0.0 -0.31 (18 deg toward the muzzle, was 24). Built, not run.
+- User: the Walther's hand perfect again (the 6 deg turn kept). The GRL's gripping hand sat a few inches behind its
+  trigger (user's video 22:36, 10 s, side on): kLauncherOffBack 0.305 -> 0.155 (15 cm forward, in front of the
+  trigger on the tube); its grab zone moves with it. Built, not run.
+- GRL again (user's video 22:47, 11 s and 19 s side on; the free hand pointing at the tube's back, 5-16 s): at 0.155
+  back the hand sat on the pistol grip under the trigger, the game's front-grip height. Now (grl_tube) its palm is
+  placed from the model: along the barrel the game's palm back kGrlTubeBack 0.065 (9 cm further forward), across and
+  up on the tube's line (y 0.018 on root 105) less kGrlUnderTube 0.035 (the palm under it); the grab point is that
+  spot too, free or gripped. kLauncherOffBack gone. Built, not run.
+- GRL, the user's video 22:53 (grip point right, drawn wrong): the log's grips were "along -13.1 .. -20.8" cm, along
+  + toward the player: the real hand took the tube 13-17 cm toward the muzzle from the drawn spot (the zone reaches
+  forward, kLauncherGrabAhead, so it took). Now the drawn hand goes where the hand took it: LeftHold stores the take's
+  along (g_grl_take_fwd, + to the muzzle, -10..+25 cm) and grl_tube adds it to the tube spot. The grab spot no longer
+  follows the drawn palm (that would have crept with each take). Log: "grenade launcher taken N cm along the tube
+  from its grab spot: drawn there". Built, not run.

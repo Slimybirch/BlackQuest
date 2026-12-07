@@ -137,10 +137,23 @@ const std::map<std::string, Grip> kGrips = {
                                            // fore is back from the muzzle, so the walther's up, the GRL's down)
 };
 constexpr Grip kDefaultGrip = {0.35f, 0.08f, 0.18f, true};
+// the Walther's gripping off hand turned back to the right about the gun's up, radians (negative: its fingers away from
+// the muzzle; user 2026-12-06: "rotated a few degrees to the left"). 0 was the M16's hold as it came
+constexpr float kWaltherHandTurn = -6 * 3.14159265f / 180;
 // hands moved on the drawn gun (VrPoseArms, user 2026-12-04), metres: the remington's gripping off hand back along the
-// barrel toward the trigger (3 in) and its gun hand down a little; the grenade launcher's gripping off hand back 12 in
-// (the user's "M203": the standalone launcher, GRL, not the M16+M203)
-constexpr float kRemingtonOffBack = 0.075f, kRemingtonGunDown = 0.015f, kLauncherOffBack = 0.305f;
+// barrel toward the trigger (3 in) and its gun hand down a little; the grenade launcher's gripping off hand back 6 in
+// (the user's "M203": the standalone launcher, GRL, not the M16+M203). (12 in, 0.305, sat a few inches behind its
+// trigger, user's video 2026-12-06: now a few inches in front of it, on the tube)
+constexpr float kRemingtonOffBack = 0.075f, kRemingtonGunDown = 0.015f;
+// the grenade launcher's gripping hand on its tube (user 2026-12-06, video 22:47: at 0.155 back it was on the pistol
+// grip under the trigger; wanted 3-4 in in front of the trigger, on the tube): back from the game's palm by this along
+// the barrel, its palm under the tube (the round's line in the model, y 0.018 on root 105) by kGrlUnderTube
+constexpr float kGrlTubeBack = 0.065f, kGrlTubeY = 0.018f, kGrlUnderTube = 0.035f;
+// and where the real hand took it (user 2026-12-06, video 22:53: the grip point right, the hand drawn wrong; the log had
+// the grips 13-17 cm toward the muzzle from the drawn spot): metres along the barrel from the grab spot, + toward the
+// muzzle, set as the hand takes the gun (LeftHold), kept on the tube by kGrlTakeMin..kGrlTakeMax
+std::atomic<float> g_grl_take_fwd{0.0f};
+constexpr float kGrlTakeMin = -0.10f, kGrlTakeMax = 0.25f;
 // the grenade launcher's grab zone: from where its gripping off hand is drawn (g_grl_grab, VrPoseArms; C before K,
 // under g_lock) on this far toward the muzzle (user 2026-12-04: "there and towards the muzzle a few inches")
 constexpr float kLauncherGrabAhead = 0.075f;
@@ -1248,18 +1261,27 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
     // angle to the gun's root, kM16Left, on the walther's root, the palm at its fore-grip)
     const bool walther_m16 = (code == "SNR" || code == "SN5") && !free_left;
     if (code == "GRL") {
-        // the grenade launcher's grab point is where its gripping off hand is drawn (user 2026-12-04): the game's palm,
-        // before the free hand replaces it, moved back as the grip draws it (kLauncherOffBack, below), C before K
-        Frame fr;
-        std::memcpy(&fr, frame, sizeof(fr));
-        float gp[3];
-        Apply(Bone(c, rig[0].hand), rig[0].palm, gp);
+        // the grenade launcher's grab point is where its gripping off hand is drawn (user 2026-12-04): on its tube, from
+        // the game's palm (before the free hand replaces it) as grl_tube places it below, C before K
+        const Aff gr = Bone(c, GunRoot(code));
+        const float zf[3] = {0, 0, 1}, line_m[3] = {0, kGrlTubeY - kGrlUnderTube, 0};
+        float gf[3], line[3], p[3], gp[3];
+        RotOf(gr, zf, gf);
+        Normalize(gf);
+        Apply(gr, line_m, line);
+        Apply(Bone(c, rig[0].hand), rig[0].palm, p);
+        float along = 0;
+        for (int i = 0; i < 3; i++) along += (p[i] - line[i]) * gf[i];
+        for (int i = 0; i < 3; i++) gp[i] = line[i] + gf[i] * (along - kGrlTubeBack);
         gp[0] = -gp[0], gp[2] = -gp[2];  // G into C before K
         std::lock_guard lock(g_lock);
-        for (int i = 0; i < 3; i++) g_grl_grab[i] = gp[i] - fr.fwd[i] * kLauncherOffBack;
+        std::memcpy(g_grl_grab, gp, sizeof(gp));
         g_grl_grab_ms = SteadyMs();
     }
-    if (code == "SMG" || code == "SM5" || glock || free_left || walther_m16) {
+    // the grenade launcher gripped (user 2026-12-06: its hand took the front grip like a pistol's): along its tube, the
+    // AK's fore-end hold (kAkInGun) on its tube (kGrlTubeBack, kGrlUnderTube)
+    const bool grl_tube = code == "GRL" && !free_left;
+    if (code == "SMG" || code == "SM5" || glock || free_left || walther_m16 || grl_tube) {
         static const float kM16Left[9] = {0.0351f, 0.5319f, -0.8461f, -0.9744f, 0.2062f, 0.0892f,
                                           0.2219f, 0.8213f, 0.5255f};
         // the uzi (one-handed, user 2026-11-25): its free off hand as the pistol's, the pistol's left hand in the gun's
@@ -1299,6 +1321,35 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
                 for (int k = 0; k < 3; k++) v += root.m[i * 4 + k] * left[k * 3 + j];
                 hand.m[i * 4 + j] = v;
             }
+        if (walther_m16) {
+            // turned back to the right about the gun's up (user 2026-12-06: "rotated a few degrees to the left"): its
+            // fingers 24 deg toward the muzzle from straight across (the log) to 18. In the gun's axes (x right, y up,
+            // z back) a turn about y; in G that's M = F R Rq Rᵀ F, before the hand's turn
+            float R[9];
+            GunAxes(fr, R);
+            const float F[3] = {-1, 1, -1};
+            const float cq = std::cos(kWaltherHandTurn), sq = std::sin(kWaltherHandTurn);
+            const float Rq[9] = {cq, 0, sq, 0, 1, 0, -sq, 0, cq};
+            float RRq[9], M[9], H[9];
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++) {
+                    RRq[i * 3 + j] = 0;
+                    for (int k = 0; k < 3; k++) RRq[i * 3 + j] += R[i * 3 + k] * Rq[k * 3 + j];
+                }
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++) {
+                    float v = 0;
+                    for (int k = 0; k < 3; k++) v += RRq[i * 3 + k] * R[j * 3 + k];  // · Rᵀ
+                    M[i * 3 + j] = F[i] * v * F[j];
+                }
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++) {
+                    H[i * 3 + j] = 0;
+                    for (int k = 0; k < 3; k++) H[i * 3 + j] += M[i * 3 + k] * hand.m[k * 4 + j];
+                }
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++) hand.m[i * 4 + j] = H[i * 3 + j];
+        }
         if (!walther_m16) {
             // B = F R Q F (G: x and z flipped from C)
             float R[9];
@@ -1320,6 +1371,20 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         const float back = glock && !free_left ? 0.04f : 0.0f;
         for (int i = 0; i < 3; i++) want[i] = fr.grip[i] + fr.fwd[i] * (fr.fore - back) - fr.up[i] * under;
         want[0] = -want[0], want[2] = -want[2];
+        if (grl_tube) {
+            // (G already) along the barrel: the game's palm moved back kGrlTubeBack; across and up: under the tube's line
+            const Aff gr = Bone(c, GunRoot(code));
+            const float zf[3] = {0, 0, 1}, yu[3] = {0, 1, 0}, line_m[3] = {0, kGrlTubeY - kGrlUnderTube, 0};
+            float gf[3], gu[3], line[3], p[3];
+            RotOf(gr, zf, gf), RotOf(gr, yu, gu);
+            Normalize(gf), Normalize(gu);
+            Apply(gr, line_m, line);
+            Apply(old_hand, rig[0].palm, p);
+            float along = 0;
+            for (int i = 0; i < 3; i++) along += (p[i] - line[i]) * gf[i];
+            const float took = g_grl_take_fwd.load(std::memory_order_relaxed);  // where the real hand took it
+            for (int i = 0; i < 3; i++) want[i] = line[i] + gf[i] * (along - kGrlTubeBack + took);
+        }
         Apply(hand, rig[0].palm, at);
         for (int i = 0; i < 3; i++) hand.m[i * 4 + 3] = want[i] - at[i];
         Aff delta = Compose(hand, Inverse(old_hand));
@@ -1431,7 +1496,8 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
     // the gun is held by (the rests, below) move too
     {
         const bool remington = code == "RM1" || code == "RM5";
-        float off_back = free_left ? 0.0f : remington ? kRemingtonOffBack : code == "GRL" ? kLauncherOffBack : 0.0f;
+        // (the grenade launcher's gripping hand is placed on its tube above: grl_tube)
+        float off_back = free_left ? 0.0f : remington ? kRemingtonOffBack : 0.0f;
         // the M16+M203's gripping hand rides its tube as it opens (user 2026-12-04): forward with it, its 13 cm
         if (code == "BNS" && !free_left && VrLauncherRoot() >= 0) off_back = -0.13f * VrSlide();
         const float gun_down = remington ? kRemingtonGunDown : 0.0f;
@@ -2134,6 +2200,26 @@ bool VrHandFrameWorld(int hand, float* pos, float* fwd, float* up) {
     return true;
 }
 
+// game thread: a real hand's grip point and its controller's right (+x), top (+y) and pointing way (-z) in the game's
+// world (the spent cases' port, hooks.cpp ShellEject); false without a tracked hand
+bool VrHandAxesWorld(int hand, float* pos, float* right, float* up, float* fwd) {
+    float yaw, pitch, AC[9], hc[3];
+    CamSnap cam;
+    {
+        std::lock_guard lock(g_cam_lock);
+        cam = g_cam;
+    }
+    // (HandInCamera has the hand's pose, dev_fakehands' too)
+    if (!cam.ok || !VrLookAngles(yaw, pitch) || !HandInCamera(yaw, pitch, hand, AC, hc, false)) return false;
+    Aff c2w = CamToWorld(cam);
+    const float r[3] = {AC[0], AC[3], AC[6]}, u[3] = {AC[1], AC[4], AC[7]}, f[3] = {-AC[2], -AC[5], -AC[8]};
+    Apply(c2w, hc, pos);
+    RotOf(c2w, r, right);
+    RotOf(c2w, u, up);
+    RotOf(c2w, f, fwd);
+    return true;
+}
+
 // a point of the game's world in local space (the inverse of VrHandWorld's way: world -> C -> local), for things
 // drawn in the room that sit in the world (the silencer on the ground); any thread
 bool VrWorldToLocal(const float* w, float* local) {
@@ -2381,6 +2467,11 @@ StockMesh MakeSpasShell() {
 // below the stock's atlas: u round it (half the atlas's width), v from its base up
 constexpr float kM433Len = 0.1215f, kM433Z0 = 0.200f;
 constexpr int kM203CaseBone = 126;  // the spent case's (the BNS's skeleton ends at TopLead 102)
+// our M203 round's own bone: the game's GrenadeShell (96) carries its own grenade, 131 vertices whose rest is 24 cm
+// under the gun (log 2026-12-06: "magazine bone 96 of mesh 6966: 131 vertices, middle 0.001 -0.239 0.029"), drawn
+// there whenever 96 was put in the barrel for ours (user: a round under the gun while the M203's loaded). Ours takes
+// 96's pose on 123; 96 is hidden (M203Bones)
+constexpr int kM203RoundBone = 123;
 std::atomic<int64_t> g_case_out_ms{0};  // when the m203's tube opened on a fired round
 constexpr uint32_t kM433TexW = 512, kM433TexH = 512;  // texels: round it, along it
 StockMesh MakeM203Grenade(float u_span, float v0, float v1, float z0 = kM433Z0, float kY = 0.0055f, int bone = 96,
@@ -2723,7 +2814,8 @@ const StockMesh* StockOf(const std::string& code) {
         for (size_t i = 1; i < uv.size(); i += 2) uv[i] *= h / all;
         StockMesh stock = MakeStock(m16_pos.data(), kM16StockNrm, uv.data(), std::size(kM16StockPos) / 3, kM16StockIdx,
                                     std::size(kM16StockIdx), 75);
-        StockMesh round = Merge(stock, MakeM203Grenade(float(kM433TexW) / kM16StockAtlas[0], h / all, 1.0f));
+        StockMesh round = Merge(stock, MakeM203Grenade(float(kM433TexW) / kM16StockAtlas[0], h / all, 1.0f, kM433Z0,
+                                                       0.0055f, kM203RoundBone));
         // the spent case (VrM203CaseOut) on a bone the m16's skeleton doesn't use
         return Merge(round, MakeM203Grenade(float(kM433TexW) / kM16StockAtlas[0], h / all, 1.0f, kM433Z0, 0.0055f,
                                             kM203CaseBone, true));
@@ -3852,6 +3944,7 @@ bool VrDropBones(uint32_t id, float yaw, float pitch, const float* frame, float 
 
 // render thread, the gun's draw drawn again for the magazine in the off hand (while the gun's own is in the gun,
 // falling, or gone): every bone collapsed but the magazine's, which is put on the palm. false: no second draw
+void M203Bones(float (*c)[4]);  // below: our M203 round on its own bone, the game's hidden
 bool VrHandMag(float yaw, float pitch, const float* frame, float (*c)[4]) {
     int state = VrMagState();
     if (!(state == 3 || (state == 2 && VrMagInsert() < 0))) return false;
@@ -3917,6 +4010,7 @@ bool VrHandMag(float yaw, float pitch, const float* frame, float (*c)[4]) {
         }
     }
     for (int k = 0; k + 2 < 132; k += 3) SetBone(c, k, k == bone || k == bullets ? b : point);
+    M203Bones(c);
     return true;
 }
 
@@ -4007,6 +4101,12 @@ void LeftHold(const Frame& f) {
         } else if (!on && take && near) {
             on = true, carry = false;
             xr::Pulse(0, 0.5f, 0.04f);
+            if (grl) {
+                // (the hand drawn where it took the tube: g_grab_off's along is + toward the player)
+                const float took = std::clamp(-g_grab_off[2] / 100, kGrlTakeMin, kGrlTakeMax);
+                g_grl_take_fwd.store(took, std::memory_order_relaxed);
+                LOGR("vr gun: grenade launcher taken %.1f cm along the tube from its grab spot: drawn there", took * 100);
+            }
         }
         static const bool fake_on = std::filesystem::exists(app::ExeDir() / "dev_lefton");  // held on, no hands
         if (fake_on) on = true;
@@ -4551,6 +4651,112 @@ bool VrGunLocal(float* A, float* muzzle) {
     return true;
 }
 
+// Each gun's ejection port, in its own model (mesh) space on its root bone (BarrelRoot): where the spent case
+// leaves, and the way it goes (the mesh's +x is the player's left, +y up, +z forward). From the models: the M16's
+// dust cover is bone 90 on its -x side (y 0.074..0.093, z 0.028..0.111); the AK's carrier and handle are on its
+// +x side (rack 0.031 0.065 0.132), its port there with them, as the game models it; the pistols' slides top out at
+// y 0.066-0.071 (Beretta, z -0.094..0.129) and 0.060 (Glock, z -0.090..0.101), their cases out of the top; the
+// P90 throws its cases down behind the grip; our M249 right side has its port cover at x -0.020, y 0.032..0.046,
+// z 0.040..0.112; the rest out of the right side of the receiver over the magazine (user 2026-12-06: the AK's on
+// the left, the M16's at the dust cover, a pistol's out of the top)
+struct EjectPort {
+    float at[3], way[3];
+};
+const EjectPort* PortOf(const std::string& code) {
+    static const EjectPort kLeft = {{0.016f, 0.062f, 0.105f}, {0.85f, 0.45f, -0.25f}};       // AK
+    static const EjectPort kM16Port = {{-0.014f, 0.083f, 0.070f}, {-0.85f, 0.45f, -0.25f}};  // M16, M16+M203
+    static const EjectPort kBeretta = {{-0.004f, 0.069f, 0.035f}, {-0.35f, 1.0f, -0.20f}};
+    static const EjectPort kGlockPort = {{-0.004f, 0.059f, 0.025f}, {-0.35f, 1.0f, -0.20f}};
+    static const EjectPort kG36Port = {{-0.016f, 0.058f, 0.090f}, {-0.85f, 0.45f, -0.25f}};
+    static const EjectPort kMp5Port = {{-0.016f, 0.075f, 0.080f}, {-0.85f, 0.45f, -0.25f}};
+    static const EjectPort kP90Port = {{0.0f, -0.035f, -0.100f}, {0.0f, -1.0f, -0.15f}};
+    static const EjectPort kUziPort = {{-0.018f, 0.040f, 0.010f}, {-0.85f, 0.45f, -0.25f}};
+    static const EjectPort kMac10Port = {{-0.022f, 0.045f, 0.010f}, {-0.85f, 0.45f, -0.25f}};
+    static const EjectPort kWaPort = {{0.016f, 0.045f, 0.110f}, {0.85f, 0.45f, -0.25f}};  // its bolt's side (+x)
+    static const EjectPort kM249Port = {{-0.021f, 0.040f, 0.076f}, {-0.85f, -0.20f, -0.25f}};
+    static const EjectPort kSpasPort = {{-0.020f, 0.060f, 0.150f}, {-0.85f, 0.45f, -0.25f}};
+    static const EjectPort kRemPort = {{-0.020f, 0.070f, 0.150f}, {-0.85f, 0.45f, -0.25f}};
+    static const std::map<std::string, const EjectPort*> kPorts = {
+        {"AK1", &kLeft},     {"AK5", &kLeft},     {"M16", &kM16Port},  {"M45", &kM16Port},  {"BNS", &kM16Port},
+        {"PST", &kBeretta},  {"PS5", &kBeretta},  {"GK1", &kGlockPort}, {"GK5", &kGlockPort}, {"ASR", &kG36Port},
+        {"AS5", &kG36Port},  {"MP1", &kMp5Port},  {"MP5", &kMp5Port},  {"P90", &kP90Port},  {"P95", &kP90Port},
+        {"SMG", &kUziPort},  {"SM5", &kUziPort},  {"SM3", &kMac10Port}, {"MC5", &kMac10Port}, {"SNR", &kWaPort},
+        {"SN5", &kWaPort},   {"HVY", &kM249Port}, {"HV5", &kM249Port}, {"SHG", &kSpasPort}, {"SH5", &kSpasPort},
+        {"RM1", &kRemPort},  {"RM5", &kRemPort}};
+    auto it = kPorts.find(code);
+    return it == kPorts.end() ? nullptr : it->second;
+}
+
+// the port as last drawn (render thread, VrPoseGun): its place, way and the gun's mesh axes in the gun hand's own
+// axes from its grip (x right, y up, z back), so the game thread puts it where that hand is now
+std::mutex g_port_lock;
+float g_port_h[3], g_port_way_h[3], g_port_ax_h[9];
+std::string g_port_code;
+int64_t g_port_ms = 0;
+void NotePort(float yaw, float pitch, const float* frame, float (*c)[4]) {
+    const std::string code = HeldGunCode();
+    const EjectPort* port = PortOf(code);
+    float kr[9], kp[3], AC[9], hc[3];
+    if (!port || !VrGunPose(yaw, pitch, frame, 1, kr, kp) || !HandInCamera(yaw, pitch, 1, AC, hc, false)) return;
+    float krs[9];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) krs[i * 3 + j] = kr[i * 3 + j] * (j == 1 ? 1.0f : -1.0f);  // K · S
+    const Aff G = Compose(FromRotPos(krs, kp), Bone(c, BarrelRoot(code)));  // the mesh to C, as drawn
+    float pc[3], wc[3], ax[3][3];
+    Apply(G, port->at, pc);
+    RotOf(G, port->way, wc);
+    const float e[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    for (int k = 0; k < 3; k++) RotOf(G, e[k], ax[k]);
+    auto to_hand = [&](const float* v, bool point, float* h) {
+        for (int k = 0; k < 3; k++) {
+            h[k] = 0;
+            for (int i = 0; i < 3; i++) h[k] += AC[i * 3 + k] * (v[i] - (point ? hc[i] : 0.0f));
+        }
+    };
+    float ph[3], wh[3], axh[9];
+    to_hand(pc, true, ph);
+    to_hand(wc, false, wh);
+    for (int k = 0; k < 3; k++) to_hand(ax[k], false, axh + k * 3);
+    std::lock_guard lock(g_port_lock);
+    std::memcpy(g_port_h, ph, 12), std::memcpy(g_port_way_h, wh, 12), std::memcpy(g_port_ax_h, axh, 36);
+    g_port_code = code, g_port_ms = SteadyMs();
+}
+
+// game thread: where the held gun's spent case comes out, in the game's world (hooks.cpp ShellEject): pos its port,
+// axes the gun's mesh x, y, z (d3d rows, the case's frame as the game's locator gave it), out the way it leaves.
+// False: no gun drawn lately, or one with no port (the magnum, the launchers)
+bool VrShellPort(float* pos, float* axes, float* out) {
+    float ph[3], wh[3], axh[9];
+    {
+        std::lock_guard lock(g_port_lock);
+        if (SteadyMs() - g_port_ms > 300 || g_port_code != HeldGunCode()) {
+            static int told = 0;
+            if (told++ < 6)
+                LOGR("vr gun: no port: last drawn %lld ms ago for %s (held %s)", (long long)(SteadyMs() - g_port_ms),
+                     g_port_code.c_str(), HeldGunCode().c_str());
+            return false;
+        }
+        std::memcpy(ph, g_port_h, 12), std::memcpy(wh, g_port_way_h, 12), std::memcpy(axh, g_port_ax_h, 36);
+    }
+    float grip[3], r[3], u[3], f[3];
+    if (!VrHandAxesWorld(1, grip, r, u, f)) {
+        static int told = 0;
+        if (told++ < 6) LOGR("vr gun: no port: the gun hand's place in the world not found");
+        return false;
+    }
+    Normalize(r), Normalize(u), Normalize(f);
+    auto world = [&](const float* h, float* w) {
+        for (int i = 0; i < 3; i++) w[i] = r[i] * h[0] + u[i] * h[1] - f[i] * h[2];  // (the hand's z is back: -f)
+    };
+    float d[3];
+    world(ph, d);
+    for (int i = 0; i < 3; i++) pos[i] = grip[i] + d[i];
+    world(wh, out);
+    Normalize(out);
+    for (int k = 0; k < 3; k++) world(axh + k * 3, axes + k * 4);
+    return true;
+}
+
 // the reticle's distance down the barrel: what the game's own ray hits there (VrReticleTick), kReticleFar if nothing
 constexpr float kReticleFar = 60.0f, kReticleUp = 0.06f;
 std::atomic<float> g_ret_range{20.0f};
@@ -4968,9 +5174,20 @@ void ScopeFromDraw(float yaw, float pitch, const float* frame, const float (*c)[
 }
 }  // namespace
 
+// the M16+M203: our round takes the pose 96 was given; the game's own grenade on 96 is never seen
+void M203Bones(float (*c)[4]) {
+    if (HeldGunCode() != "BNS") return;
+    SetBone(c, kM203RoundBone, Bone(c, 96));
+    Aff gone{};
+    for (int i = 0; i < 3; i++) gone.m[i * 4 + 3] = Bone(c, 96).m[i * 4 + 3];
+    SetBone(c, 96, gone);
+}
+
 bool VrPoseGun(float yaw, float pitch, const float* frame, float (*c)[4], const uint8_t* vb, uint32_t stride,
                uint32_t vbytes, const void* indices, bool index16, uint32_t count, int32_t base) {
     bool ok = PoseGunInner(yaw, pitch, frame, c, vb, stride, vbytes, indices, index16, count, base);
+    if (ok) M203Bones(c);
+    if (ok && !VrGunAway()) NotePort(yaw, pitch, frame, c);
     if (ok && g_scoped.load(std::memory_order_relaxed) && !VrGunAway()) ScopeFromDraw(yaw, pitch, frame, c);
     return ok;
 }

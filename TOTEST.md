@@ -12,6 +12,18 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] Grenade launcher: the off hand drawn on the tube right where your hand takes it (anywhere along the tube's grab zone), palm under it (confirm)
+- [x] Walther: the fore-end hand turned back to the right 6 degrees (fingers less toward the muzzle); more or less? (confirm)
+- [ ] Grenade launcher: gripped, the off hand holds it along the tube (palm under it, as the AK's fore-end), not like a pistol grip, in the same spot as before (confirm)
+- [ ] Spent cases land as their own gun's case (the AK's stay rifle cases on the ground, never shotgun shells) (confirm)
+- [ ] Shotguns (pump): no case at the shot; one comes out of the port as you work the pump back (a live shell too if you pump a loaded one); the SPAS in semi-auto throws its case at the shot (confirm)
+- [ ] M16+M203: early in a level, one pull of the M203's trigger fires one grenade, never two (confirm)
+- [ ] Spent cases (M16, AK, Glock...) seen flying out of the port on the right, over the grip, and moving with a swing of the gun (confirm)
+- [ ] M16+M203: no game animation after a grenade; the tube stays put in the off hand after firing till a deliberate shove forward opens it (confirm)
+- [ ] M16+M203: no round lying on the ground under the gun after a grenade; only ours falls out when the tube opens (confirm)
+- [ ] Silencer per gun: the one a level starts you with (or picked up for a gun) goes only on that kind of gun; another gun's barrel grip does nothing (confirm)
+- [x] M16+M203: the M203 makes its launch sound when it fires, and the rifle's next shots sound like the rifle (confirm)
+- [x] Silencer: after picking one up (on any gun), gripping the end of a picked-up AK's barrel puts a silencer on it (confirm)
 - [ ] Spent cases fly out of each gun's own ejection port in the hand, out the way the port faces (tilt the gun: they follow), carried with a swing of the gun; none from a fixed place by the head (confirm)
 - [ ] Rifles: single shots dead on the reticle at range in any mode, bursts barely looser, held full auto a little; no drift right (confirm)
 - [ ] M16+M203: after a grenade the rifle sounds like the rifle; the off hand moves with the M203's tube as it opens (confirm)

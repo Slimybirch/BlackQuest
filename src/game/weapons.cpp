@@ -590,6 +590,13 @@ double Seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
+// the M16+M203's "fired" byte to clear once its shot's sound is under way (game thread): the gun, when
+uint32_t g_m203_clear_w = 0;
+double g_m203_clear_at = 0;
+// and the game's own fire animation after the M203's shot (busy 0xC, FP_bns_S_126, 2.8 s: user 2026-12-06, the gun
+// played it after each grenade) ended when (its sound and the launch are out by then)
+double g_m203_busy_at = 0;
+
 struct Region {
     std::vector<Probe> words;
     void Scan(const char* name, uint32_t at, uint32_t size) {
@@ -1234,6 +1241,8 @@ void DevInvReq() {
     }
 }
 
+void ShellTrackTick();  // hooks.cpp: a thrown case followed (log)
+void ShellCaseTick(X86Context& ctx);  // hooks.cpp
 void WeaponsTick(X86Context& ctx) {
     static int tick;
     if (int kind = weapons::g_pickup_message.exchange(-1); kind >= 0) {
@@ -1254,7 +1263,40 @@ void WeaponsTick(X86Context& ctx) {
             LOGR("weapons: a level's play began (level %d)", weapons::LevelId());
         }
     }
+    ShellTrackTick();  // hooks.cpp
+    ShellCaseTick(ctx);  // hooks.cpp: a shotgun's case out as its pump opened
     game::VrSilencerTick();
+    if (g_m203_busy_at && Seconds() >= g_m203_busy_at) {
+        g_m203_busy_at = 0;
+        Level bl;
+        const uint32_t busy = ReadLevel(bl) ? R32(bl.inventory + kInvBusy) : ~0u;
+        static int told = 0;
+        if (told++ < 10) LOGR("weapons: BNS 0.2 s after the M203's shot: busy %X, held %s", busy, weapons::HeldCode().c_str());
+        if (busy == 0xC && weapons::HeldCode() == "BNS") {
+            W32(bl.inventory + kInvBusy, 0);
+            if (uint32_t hw = R32(bl.inventory + kInvHeld)) W32(hw + kWeaponAnim, 0);
+            LOGR("weapons: BNS's M203 fire animation ended (busy C to 0)");
+        }
+    }
+    if (g_m203_clear_w && Seconds() >= g_m203_clear_at) {
+        const uint32_t w = g_m203_clear_w;
+        g_m203_clear_w = 0;
+        G<uint8_t>(w + 0x10A) = 0;
+        Level hl;
+        const bool held = ReadLevel(hl) && R32(hl.inventory + kInvHeld) == w;
+        // the hud back to the rifle (0x147FD0: al 1, its object's +0x12C4, +0x358, +0x35C; esi it), if it's in hand
+        if (uint32_t g = held ? R32(0x2D0D60) : 0) {
+            uint32_t h1 = R32(g + 0xD3C8), hud = h1 ? R32(h1 + 0x0C) : 0;
+            if (hud >= 0x80000000u && hud < 0x84000000u) {
+                const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx, esi = ctx.esi;
+                ctx.esi = hud, ctx.ecx = R32(hud + 0x12C4), ctx.edx = R32(hud + 0x35C);
+                ctx.eax = (R32(hud + 0x358) & ~0xFFu) | 1u;
+                CallGuest(ctx, 0x147FD0, {R32(hud + 0x12C4), R32(hud + 0x358), R32(hud + 0x35C)});
+                ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx, ctx.esi = esi;
+            }
+        }
+        LOGR("weapons: BNS's m203 fired byte cleared after its shot's sound (held %d)", int(held));
+    }
     {
         // the held gun's animation requests as they change, with its code (finding the cocking a pickup plays)
         static uint32_t last_anim = ~0u, last_w = 0;
@@ -1267,21 +1309,12 @@ void WeaponsTick(X86Context& ctx) {
         // the m16's m203 reloaded by the game after its shot (0x2, busy C: user, in the way; ours loads it by hand)
         if (w && anim == 0x2 && xr::Active() && weapons::HeldCode() == "BNS") {
             W32(w + kWeaponAnim, 0);
-            // what the game's own end of that reload does (0x1EF0D1: anim 2's time up): the M203's "fired" byte +0x10A
-            // cleared and the hud back to the rifle (0x147FD0: al 1, its object's +0x12C4, +0x358, +0x35C; esi it).
-            // Left set, the rifle's shots kept the M203's sound and its trigger could launch the next grenade (user
-            // 2026-12-04, log: a grenade after a rifle shot)
-            G<uint8_t>(w + 0x10A) = 0;
-            if (uint32_t g = R32(0x2D0D60)) {
-                uint32_t h1 = R32(g + 0xD3C8), hud = h1 ? R32(h1 + 0x0C) : 0;
-                if (hud >= 0x80000000u && hud < 0x84000000u) {
-                    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx, esi = ctx.esi;
-                    ctx.esi = hud, ctx.ecx = R32(hud + 0x12C4), ctx.edx = R32(hud + 0x35C);
-                    ctx.eax = (R32(hud + 0x358) & ~0xFFu) | 1u;
-                    CallGuest(ctx, 0x147FD0, {R32(hud + 0x12C4), R32(hud + 0x358), R32(hud + 0x35C)});
-                    ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx, ctx.esi = esi;
-                }
-            }
+            // what the game's own end of that reload does (0x1EF0D1: anim 2's time up), the M203's "fired" byte +0x10A
+            // cleared and the hud back to the rifle, waits 0.45 s: the shot's own sound is picked by that byte after
+            // this tick (user 2026-12-06: cleared at once, the M203 fired silent). Left set, the rifle's shots kept
+            // the M203's sound and its trigger could launch the next grenade (user 2026-12-04)
+            g_m203_clear_w = w, g_m203_clear_at = Seconds() + 0.45;
+            g_m203_busy_at = Seconds() + 0.2;
             static int skipped = 0;
             if (skipped++ < 20) LOGR("weapons: BNS's m203 reload skipped (busy %X)", R32(al.inventory + kInvBusy));
             anim = 0;

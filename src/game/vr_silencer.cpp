@@ -49,8 +49,10 @@ int MissionLevel(int m);                   // mission m's level (0..7)
 namespace game {
 namespace {
 
-std::set<uint8_t> g_owned;        // gun types whose silencer the player has (seen on): any gun of the type takes
-                                  // it (user 2026-11-28: a newly picked up AK, another object, wouldn't)
+std::set<uint8_t> g_owned;        // gun types whose silencer the player has: had on (a level's start, a gun picked
+                                  // up with one) or picked up for that gun (the suppressor pickup's type). Any gun of
+                                  // the type takes it (user 2026-11-28: a newly picked up AK, another object), not
+                                  // other types (user 2026-12-06: a silencer is for its own gun)
 bool g_grip_was = false;
 std::atomic<bool> g_on{false};    // the held gun's silencer is on (for the renderer)
 int64_t g_wait_until = 0;         // the game's own attach or detach runs till then
@@ -266,7 +268,10 @@ void VrSilencerTick() {
         xr::Pulse(0, 0.7f, 0.06f);
         LOGR("vr silencer: gripped: the game's detach");
         TestEvent("silencer_off");
-    } else if (on == 0 && g_owned.count(weapons::WeaponType(weapon)) && SegDist(h.pos, back, ahead) < kMuzzleReach) {
+    } else if (on == 0 && SegDist(h.pos, back, ahead) < kMuzzleReach && !g_owned.count(weapons::WeaponType(weapon))) {
+        LOG_FIRST(6, "vr silencer: the end of the barrel gripped, but no silencer for this gun (type %u)",
+                  unsigned(weapons::WeaponType(weapon)));
+    } else if (on == 0 && SegDist(h.pos, back, ahead) < kMuzzleReach) {
         if (!weapons::RequestSuppressorAnim(true)) {
             retry = 1, retry_until = now_ms + 1000;
             return;
@@ -323,6 +328,15 @@ int VrSilencerWhere() {
 // the inventory's icon: none now (user)
 int VrSilencerIcon() { return -1; }
 
+// game thread: a level's suppressor picked up (its type: the gun it's for, pickup +0x148): that gun's silencer had
+void VrSilencerPicked(uint8_t type) {
+    uint32_t weapon = 0;
+    weapons::SuppressorHeld(weapon);
+    g_owned.insert(type);
+    LOGR("vr silencer: a suppressor picked up for type %u (the gun in hand's %u)", unsigned(type),
+         unsigned(weapons::WeaponType(weapon)));
+}
+
 }  // namespace game
 
 // The game's pickup taken (0x1BED90; esi the pickup, its kind at +0x140, 4 a suppressor: NOTES "suppressor pickup
@@ -330,7 +344,10 @@ int VrSilencerIcon() { return -1; }
 X86_EXTERN_FUNC(__imp__sub_001BED90);
 X86_FUNC(sub_001BED90) {
     uint32_t pickup = ctx.esi;
+    const bool suppressor = pickup && (R32(pickup + 0x140) & 0xFF) == 4;  // its kind (4 the suppressors)
+    const uint8_t type = pickup ? uint8_t(R32(pickup + 0x148)) : 0;       // the gun it's for
     __imp__sub_001BED90(ctx, base);
+    if (suppressor) game::VrSilencerPicked(type);
     if (pickup) {
         game::VrTouch(0, 0.3f);
         game::VrTouch(1, 0.3f);

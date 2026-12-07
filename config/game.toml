@@ -323,9 +323,9 @@ call = "GunEffectStart"
 at = 0x1E285F
 call = "TracerStart"
 
-# blackquest: a spent case thrown out by the player's gun, moved to the gun in the hand (FUN_00162FE0, slot filled)
+# blackquest: a spent case thrown out by the player's gun, moved to the gun in the hand (FUN_00162FE0, after its slot's last store; 0 when none was free)
 [[hook]]
-at = 0x1636A0
+at = 0x1636C1
 call = "ShellEject"
 
 [[hook]]
