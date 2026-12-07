@@ -1,5 +1,0 @@
-- Spent cases fly out of each gun's own ejection port (the AK's on the left, the M16's at its dust cover, a pistol's out of the top), fall in the world and land as the case they are; shotgun shells come out when you work the pump
-- M16+M203: its launch sound is back; no animation after a grenade; no stray round under the gun; the tube stays firm after firing until you shove it open, then stays open; one grenade per pull early in a level
-- Silencers: a silencer goes on the kind of gun it's for (one you start with, or one picked up for that gun)
-- Grenade launcher: the off hand holds it along the tube, drawn where your hand takes it
-- Walther: the fore-end hand turned back the way it was
