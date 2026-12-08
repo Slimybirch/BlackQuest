@@ -1,6 +1,0 @@
-- Grenade launcher: your hand rides the tube as it opens and shuts, and it's gripped again where the open tube is
-- RPG: the off hand's grip reaches an inch further toward the rocket; rockets are taken on top of the left shoulder, out along it
-- Smoother big fights: the resolution drops a little (never below 80% of your setting) while frames run late, back up after; VR settings > Graphics > Dynamic resolution turns it off
-- Grenade launcher and M16+M203: the open tube stays steady while you load
-- Icons on your body where you take ammo (chest) and grenades (right hip), growing as your hand reaches them
-- Shotguns: the grip on the pump stays right after loading shells; the reticle sits on the barrel
