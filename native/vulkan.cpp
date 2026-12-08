@@ -81,6 +81,8 @@ uint64_t VrStockKey(uint32_t address);  // vr_gun.cpp: a stock bake's key, the t
 void VrStockBakeStart(uint64_t key, std::vector<uint8_t> tex, uint32_t pitch, uint32_t tw, uint32_t th);
 int VrStockBakeTake(uint64_t key, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h);
 void VrHudWanted(bool& card, bool& tip);
+bool VrIconsWanted();  // vr_icons.cpp: the body's icons this frame (placed for xr's EndFrame)
+void VrSetIconTexture(int i, uint64_t texture);  // vr_icons.cpp
 bool VrTagsWanted();  // vr_tags.cpp: the partners' name tags this frame (placed for xr's EndFrame)  // vr_totest.cpp: the checklist's card, the off hand's hint, this frame
 void VrTotestCardPass(bool on);   // the imgui frame being drawn is the card's
 bool VrStockShell();  // the extra mesh is the held shotgun's shell (drawn in the hand too)
@@ -1615,6 +1617,7 @@ private:
     void RenderUi();
     void UploadGammaRamp();
     void UploadSkin();
+    void UploadIcons();
     void ReleaseOldTextures();
     void ApplySettings();
     void SavePipelineCache();
@@ -1732,6 +1735,8 @@ private:
     bool ramp_dirty_ = false;
     Image skin_;  // the touch controls' button skins (touch.cpp), made once
     bool skin_tried_ = false;
+    Image icon_[2];  // the body's icons (vr_icons.cpp: app assets vr/ammo.png, vr/grenade.png), made once
+    bool icons_tried_ = false;
     bool gamma_ = false;
     Target* draw_rt_ = nullptr;
     Target* draw_ds_ = nullptr;
@@ -5030,6 +5035,44 @@ void VulkanBackend::UploadSkin() {
     touch::SetSkinTexture(uint64_t(reinterpret_cast<uintptr_t>(set)));
 }
 
+// the body's icons as imgui textures (vr_icons.cpp): from the app's assets, once
+void VulkanBackend::UploadIcons() {
+    icons_tried_ = true;
+    if (!ui_) return;
+    static const char* const kFiles[2] = {"vr/ammo.png", "vr/grenade.png"};
+    for (int i = 0; i < 2; i++) {
+        SDL_Surface* png = SDL_LoadPNG(kFiles[i]);
+        SDL_Surface* s = png ? SDL_ConvertSurface(png, SDL_PIXELFORMAT_ABGR8888) : nullptr;  // R G B A in memory
+        SDL_DestroySurface(png);
+        if (!s) {
+            LOGE("vulkan: icon %s: %s", kFiles[i], SDL_GetError());
+            continue;
+        }
+        const uint32_t w = uint32_t(s->w), h = uint32_t(s->h);
+        constexpr VkImageUsageFlags kSampled = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        Alloc a{};
+        if (CreateImage(icon_[i], VK_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1, 1, kSampled, VK_IMAGE_VIEW_TYPE_2D))
+            a = Upload(size_t(w) * h * 4, 16);
+        if (!a.cpu) {
+            Destroy(icon_[i]);
+            SDL_DestroySurface(s);
+            continue;
+        }
+        for (uint32_t y = 0; y < h; y++)
+            std::memcpy(static_cast<uint8_t*>(a.cpu) + size_t(y) * w * 4, static_cast<const uint8_t*>(s->pixels) + size_t(y) * s->pitch,
+                        size_t(w) * 4);
+        SDL_DestroySurface(s);
+        Transition(icon_[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkBufferImageCopy c{a.off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
+        vkCmdCopyBufferToImage(Cb(), a.buf, icon_[i].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        Transition(icon_[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        std::lock_guard lock(app::UiLock());
+        VkDescriptorSet set = ImGui_ImplVulkan_AddTexture(linear_, icon_[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        ::game::VrSetIconTexture(i, uint64_t(reinterpret_cast<uintptr_t>(set)));
+        LOGR("vulkan: icon %s %ux%u", kFiles[i], w, h);
+    }
+}
+
 void VulkanBackend::ReleaseOldTextures() {
     constexpr uint64_t kSweepEvery = 60;
     constexpr size_t kTexturesKept = 1024;  // a phone has less memory than a PC: fewer kept
@@ -5086,6 +5129,7 @@ void VulkanBackend::Present(const Surface& front) {
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();
     if (!skin_tried_) UploadSkin();
+    if (!icons_tried_ && stereo_) UploadIcons();
     uint32_t index = 0;
     if (stereo_) {
         // both eyes' fronts: this eye's t, the other's from its own targets
@@ -5141,15 +5185,17 @@ void VulkanBackend::Present(const Surface& front) {
         }
         // the test checklist's card (the screen's swapchain in play, its corner on a quad at the left wrist)
         bool want_card = false, want_tip = false;
-        bool want_tags = false;
+        bool want_tags = false, want_icons = false;
         if (!theater && begun && !app::MenuOpen()) {
             ::game::VrHudWanted(want_card, want_tip);
             want_tags = ::game::VrTagsWanted();
+            want_icons = ::game::VrIconsWanted();
         } else {
             xr::SetTags(nullptr, nullptr, 0);
+            xr::SetIcons(nullptr, nullptr);
         }
-        bool card = (want_card || want_tip || want_tags) && xr::AcquireScreen(xr::kTheater, cidx);
-        if (!card) xr::SetTags(nullptr, nullptr, 0);  // nothing drawn to show
+        bool card = (want_card || want_tip || want_tags || want_icons) && xr::AcquireScreen(xr::kTheater, cidx);
+        if (!card) xr::SetTags(nullptr, nullptr, 0), xr::SetIcons(nullptr, nullptr);  // nothing drawn to show
         if (card) {
             panel_ = true;
             ::game::VrTotestCardPass(true);

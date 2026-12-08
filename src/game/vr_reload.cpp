@@ -650,13 +650,17 @@ bool NearChest(const xr::Hand& h, const float* head) {
 // over the right, mirrored, a little bigger)
 // (user 2026-12-04: further out along the shoulder, a few inches from the side of the head: 15 to 22 cm out from the
 // head's middle, the side of the head about 9 cm, and level with it, 8 cm back to 3)
-constexpr float kLShoulderRight = -0.22f, kLShoulderBack = 0.03f, kLShoulderUp = -0.08f, kLShoulderReach = 0.14f;
+// (user 2026-12-07: more on top of the shoulder, and out along it a few inches further from the head: a stretch along
+// the shoulder from 14 to 30 cm out of the head's middle, 15 cm under the eyes, 3 cm back; was a ball 22 cm out, 8 under)
+constexpr float kLShoulderNear = -0.14f, kLShoulderFar = -0.30f, kLShoulderBack = 0.03f, kLShoulderUp = -0.15f,
+                kLShoulderReach = 0.12f;
 bool NearLeftShoulder(const xr::Hand& h, const float* head) {
     float hy, hp;
     if (!xr::HeadAngles(hy, hp)) return false;
     float d[3] = {h.pos[0] - head[0], h.pos[1] - head[1], h.pos[2] - head[2]};
     float right = d[0] * std::cos(hy) - d[2] * std::sin(hy), back = d[0] * std::sin(hy) + d[2] * std::cos(hy);
-    float e[3] = {right - kLShoulderRight, back - kLShoulderBack, d[1] - kLShoulderUp};
+    const float on = std::clamp(right, kLShoulderFar, kLShoulderNear);  // (left is negative)
+    float e[3] = {right - on, back - kLShoulderBack, d[1] - kLShoulderUp};
     return e[0] * e[0] + e[1] * e[1] + e[2] * e[2] < kLShoulderReach * kLShoulderReach;
 }
 // low by the waist (grenades: user): a column under the chest's, wider
@@ -735,6 +739,9 @@ bool HeldMagOf(const xr::Hand& h, float yaw, float pitch, float hold, float* mid
 
 }  // namespace
 
+// render thread (vr_icons.cpp): the off hand where a magazine or shell is taken at the chest (the ammo icon grows)
+bool VrAmmoZone(const xr::Hand& h, const float* head) { return NearChest(h, head); }
+
 void DevModeDump();
 // render thread: how far up the fist the held gun's magazine's middle is (vr_gun.cpp draws it there)
 float VrMagHold() {
@@ -799,6 +806,8 @@ bool VrM203Loaded() { return g_m203_loaded.load(std::memory_order_relaxed); }
 bool VrM203TriggerTaken() { return g_m203_trigger.load(std::memory_order_relaxed); }
 // the off hand busy with a launcher's tube or a round in it, now or within the last second (vr_silencer.cpp)
 bool VrOffHandBusy() { return NowMsR() - g_hand_busy_ms.load(std::memory_order_relaxed) < 1000; }
+// ms since the off hand last held a round or worked a tube (vr_gun.cpp: a shotgun's grip kept after its shells)
+int64_t VrSinceHandBusyMs() { return NowMsR() - g_hand_busy_ms.load(std::memory_order_relaxed); }
 int VrLauncherRoot() {
     std::lock_guard lock(g_lock);
     return g_parts.launcher ? g_parts.root : -1;
@@ -1918,6 +1927,9 @@ void VrReloadTick() {
         if (!pump_counted)
             pull = tube ? 0.0f : std::clamp((dir * (g_rack_from - along) - kPumpSlack) / (stroke - kPumpSlack), 0.0f, 1.0f);
         g_slide = pull;
+        // an open tube held steady (user 2026-12-07: it wobbled with the hand while the case came out and the round went
+        // in): fully open till it's pulled back past half its travel, then shut with the hand
+        if (tube && pump_counted) g_slide = pull >= 0.5f ? 1.0f : pull * 2;
         // a tube opens with a pump's push (user 2026-11-26: the m203 took a 13 cm shove): kPumpStroke at kPumpSpeed,
         // then it runs open the rest of its travel
         const bool far_enough = tube ? dir * (g_rack_from - along) >= kPumpStroke : pull >= 1.0f;

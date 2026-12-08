@@ -140,6 +140,7 @@ const app::GameInfo app::kGame = {
                 {"vr_vignette", nullptr, &game::Opt().vr_vignette},
                 {"vr_seated", &game::Opt().vr_seated, nullptr},
                 {"vr_refresh", nullptr, &game::Opt().vr_refresh},
+                {"vr_dynamic_res", &game::Opt().vr_dynamic_res, nullptr},
                 {"vr_gun_angle", nullptr, &game::Opt().vr_gun_angle},
                 {"vr_stock_height", nullptr, &game::Opt().vr_stock_height},
                 {"dynamic_resolution", &game::Opt().dynamic_resolution, nullptr},

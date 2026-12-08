@@ -159,8 +159,20 @@ bool VrGrenadeInHand() { return g_hold.load(std::memory_order_relaxed) == kHoldG
 // game thread, each pad poll (vr_body.cpp, before the right grip's own uses): the right grip at the waist takes a
 // grenade (the game has one: character +0x286), held while the grip is; let go, thrown; empty, a grip over the right
 // shoulder brings the gun back. true: the grip was ours this poll (its other uses skipped)
+// the last poll's crouch (vr_icons.cpp's grenade zone: the hip's lower standing)
+std::atomic<bool> g_crouched_last{false};
+// render thread (vr_icons.cpp): the right hand where a grenade is taken (the grenade icon grows)
+bool VrGrenadeZone(const xr::Hand& h, const float* head) {
+    float yaw, pitch;
+    if (!h.ok || !xr::HeadAngles(yaw, pitch)) return false;
+    const float d[3] = {h.pos[0] - head[0], h.pos[1] - head[1], h.pos[2] - head[2]};
+    return AtWaist(d, yaw, g_crouched_last.load(std::memory_order_relaxed));
+}
+bool VrCrouchedLast() { return g_crouched_last.load(std::memory_order_relaxed); }
+
 bool VrGrenadeGrip(bool grip, bool grip_was, const xr::Hand* right, const float* head, float yaw, bool crouched,
                    input::Pad& pad) {
+    g_crouched_last.store(crouched, std::memory_order_relaxed);
     bool press = grip && !grip_was;
     float d[3] = {};
     if (right && right->ok)

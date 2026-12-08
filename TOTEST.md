@@ -12,6 +12,14 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] SPAS and Remington: after loading shells and pumping, the hand on the pump holds it as before at once (no palm-down hand under the gun) (confirm)
+- [ ] SPAS and Remington: the reticle sits on the barrel's line and the shots go there (confirm)
+- [ ] Body icons: a black ammo icon at the chest and a black grenade icon at the right hip, where they're taken; each grows a little while the hand that takes it is there (left hand at the chest, right at the hip); sizes and spots right? (confirm)
+- [ ] Big gunfights: smoother, the resolution only a little lower (80% of yours at the least, a step a second), back up after; VR SETTINGS > GRAPHICS > DYNAMIC RESOLUTION: ON (NOW N%) / OFF (confirm)
+- [ ] Grenade launcher (and M16+M203): the open tube stays still while the case comes out and the round goes in; pulled back past halfway it shuts with the hand (confirm)
+- [ ] RPG: the off hand takes the gun up to an inch further toward the rocket end (confirm)
+- [ ] RPG: a rocket taken with a grip on top of the left shoulder, anywhere from beside the head to a few inches out along it (auto: rocket_taken; confirm)
+- [ ] Grenade launcher: your hand rides the tube as it opens; let go open, grip the tube where it now is and pull it shut, the hand riding it back (confirm)
 - [ ] Grenade launcher: the off hand drawn on the tube right where your hand takes it (anywhere along the tube's grab zone), palm under it (confirm)
 - [x] Walther: the fore-end hand turned back to the right 6 degrees (fingers less toward the muzzle); more or less? (confirm)
 - [ ] Grenade launcher: gripped, the off hand holds it along the tube (palm under it, as the AK's fore-end), not like a pistol grip, in the same spot as before (confirm)

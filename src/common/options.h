@@ -51,6 +51,9 @@ struct Options {
     uint32_t coop_max_players = 4;  // the host's cap, 2 to 8
     uint32_t vr_vignette = 0;   // vr: the view's edges darkened while moving or turning: 0 off, 1 low, 2 medium, 3 high
     bool vr_seated = false;     // vr: played sitting: the view at standing height, no real crouch
+    // vr: the render resolution lowered while frames run late (a big fight: user 2026-12-07, 29-44 fps), up to
+    // RENDER RESOLUTION again once they hold the headset's rate (native/dynamic_resolution.cpp)
+    bool vr_dynamic_res = true;
     uint32_t vr_refresh = 0;    // vr: the display's refresh rate in Hz (0 the headset's own)  // vr: degrees a flick of the right stick turns the body; 0 turns smoothly (user)
     // the render resolution follows the frame rate (native/dynamic_resolution.cpp): down when it falls under the
     // target, up again once it holds the target this many seconds; within min and max, percent of the screen's

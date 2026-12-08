@@ -516,7 +516,12 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [x] release: package.py doesn't include the llvm build; who builds and ships the -Pondevice apk (user 2026-12-04: shipped, v0.5.1-v0.5.4)
 - [x] launcher: the build shows no progress bar at all (user, v0.5.3 "Build the game" after the update: check the ProgressBar's style/visibility on the quest and Job.progressTotal per step)
 - [x] launcher: a build progress bar for the first build and rebuilds, with a light readout (step, files compiled of 65, time so far and left) (user, 2026-12-03, later; built 2026-12-04: at the top, step, bar, count, time so far and left)
-- [ ] grenade launcher's tube (user 2026-12-06, later): the gripping off hand stays on the same spot of the tube as it
+- [x] (built 2026-12-07, not run) grenade launcher's tube (user 2026-12-06, later): the gripping off hand stays on the same spot of the tube as it
       slides forward after a shot (moves with it); let go while open, it can be gripped again at that same (moved)
       spot to close it, the hand riding the tube back. The grab and drawn spots are right now (vr_gun.cpp grl_tube,
       g_grl_take_fwd; the M16+M203's ride, off_back = -0.13 x VrSlide, is the pattern)
+
+## Separate project: PC VR (user 2026-12-07, on hold)
+- [ ] Venture (the Quest emulator for PC VR): someone else is testing it; the user reports back. First test then: import
+      the PC-built game APK with the game files, read its log (storage path, OpenXR extensions, controller bindings).
+      The alternative: a native Windows OpenXR build (no emulation).

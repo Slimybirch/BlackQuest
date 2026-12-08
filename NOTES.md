@@ -3485,3 +3485,53 @@ the gun hand 0.06.
   along (g_grl_take_fwd, + to the muzzle, -10..+25 cm) and grl_tube adds it to the tube spot. The grab spot no longer
   follows the drawn palm (that would have crept with each take). Log: "grenade launcher taken N cm along the tube
   from its grab spot: drawn there". Built, not run.
+
+### 2026-12-07: the grenade launcher's reload, the hand on its tube
+- The run of 2026-12-06 22:53 worked the reload in steps (shot, "GRL pump open" on the shove, "shell in", "GRL
+  pumped, clip 1" pulled shut); the hand stayed put. vr_gun.cpp: the gripping hand (grl_tube) and the grab spot (the
+  GRL block before it) both ride the tube, kGrlTubeTravel 0.13 (kGrl's travel) x VrSlide: open, the hand is 13 cm
+  forward with it; let go open, the grab spot is there (the take's offset measured from it), and pulling shut carries
+  the hand back. Built, not installed (the user was testing).
+- RPG (user 2026-12-07): the off hand's zone 2.5 cm further toward the rocket end (LeftHold shorter, kRpgGrabAhead);
+  the rocket's zone (vr_reload.cpp NearLeftShoulder) a stretch on top of the left shoulder, 14 to 30 cm out of the
+  head's middle, 15 cm under the eyes, 3 cm back, reach 12 cm (was a 14 cm ball 22 cm out, 8 under). Installed with
+  the GRL tube ride.
+
+### 2026-12-07: low fps in a big fight; the open tube steady
+- The run of 22:18 (black.log), 466-511 s: 144-218 frames in 5 s (29-44 fps of 72), "waited 0.0 ms a frame" (no
+  headroom: the app late, not the headset), 100-146 gaps over 21 ms each 5 s. Draws per frame about 3x a quiet
+  stretch (stereo: ~960k world draws a window, effects 70-90k, against ~400k / 40k; 3000 a frame against 1050);
+  the big 1972x1479 passes a frame the same (~12-14: the game's targets 197x99, 247x185, 493x370 between them).
+  So the cost is the fight's draws and their pixels (smoke, fire, sparks: alpha over the whole eye target, twice),
+  on top of the passes' load/store a frame. The user's settings: render_percent 67, dynamic_resolution false.
+- Fix: the base port's dynamic resolution (native/dynamic_resolution.cpp) on in vr by a new VR SETTINGS row
+  (GRAPHICS > IN HEAVY FIGHTS: LOWER RESOLUTION (NOW N%) / KEEP RESOLUTION; vr_dynamic_res, default on): aiming at
+  the headset's own rate (xr::DisplayHz, from xrWaitFrame's display period), never above RENDER RESOLUTION, down to
+  dynamic_min_percent (40). A second under 92% of the rate drops it at once by what it takes; 5 s held at 98% steps
+  it back up. Each change remakes the targets (a hitch, at most once a second). Not run.
+- Next if still short: the passes' load/store (a pass kept open across the game's small targets where it can), and
+  the effects' fill (their own lower-resolution target).
+- The open tube (GRL, and the M16+M203's: both tubes): after the shove opens it, g_slide stays 1 till the hand's
+  pulled it back past half its travel, then follows (pull x 2); the shut at a quarter as before. The GRL's hand rides it.
+
+### 2026-12-07: icons on the body
+- The user's pictures (S:mmoicon.png 200x200 black, S:\grenadeicon.png 512x512 grey): made black and 256x256 with
+  ffmpeg (colorchannelmixer to 0, alpha kept) into app/src/main/assets/vr/ammo.png, grenade.png. vulkan.cpp
+  UploadIcons (as UploadSkin: SDL_LoadPNG from the assets, an imgui texture) once in stereo; vr_icons.cpp draws each
+  into the screen swapchain's strip (xr::kIconX, kIconY 600, 240 square: a faint light disc behind the black picture)
+  in the card's pass, and places them (VrIconsWanted, before the pass): ammo 12 cm ahead of the head, 32 cm down (the
+  chest zone's front, NearChest); grenade 22 cm right, 70 cm down (55 crouched: AtWaist's hip). 6 cm across, x1.3
+  while the hand that takes it is in its zone (VrAmmoZone / VrGrenadeZone, the zones' own tests), eased. xr.cpp
+  SetIcons and quads turned to the head (yaw and tilt) under the tags. Layers have no depth: an icon shows over the
+  hand that reaches it. Not run.
+
+### 2026-12-07 later: SPAS grip after shells, shotgun reticle, gentler dynamic resolution, icon tweaks
+- SPAS (user's video 22:52, 11.5 s; log 236.5 "SHG pumped, clip 5"): the left forearm under the gun, palm down, the
+  gun on it, for seconds: the game's left hand still in its loading pose after the shells, and WorkedGun's snapshot
+  (outside a cycle) copied it as the grip. Now for kShellSettleMs 4 s after the off hand last held a round
+  (VrSinceHandBusyMs) a shotgun's gripping hand keeps its last good snapshot and is drawn from it.
+- Shotgun reticle off the barrel (user: the shots right, the reticle not the barrel): shotguns take the pistols' way,
+  the barrel as drawn (VrReticleTick); the shots follow the reticle (VrAimShot).
+- Dynamic resolution in vr (user: at 40% it looked terrible): floor 80% of RENDER RESOLUTION rounded up to 5 (67 ->
+  55), a 5% step a second down; the row renamed DYNAMIC RESOLUTION: ON (NOW N%) / OFF.
+- Icons: the disc behind them alpha 70 -> 40; the ammo icon 9.5 cm ahead of the head (was 12: an inch nearer).

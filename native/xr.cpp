@@ -72,6 +72,7 @@ bool g_views_valid = false;
 VkFormat g_view_format = VK_FORMAT_R8G8B8A8_UNORM;
 XrSessionState g_state = XR_SESSION_STATE_UNKNOWN;
 std::atomic<uint32_t> g_no_render{0};  // frames the runtime said not to render (FrameReport)
+std::atomic<int64_t> g_period_ns{0};  // the display's frame period, from xrWaitFrame (dynamic resolution's target)
 std::atomic<uint32_t> g_wait_us{0}, g_worst_us{0}, g_slow{0};  // xrWaitFrame's hold, the longest gap, gaps > 21 ms
 bool g_running = false;
 bool g_frame_begun = false;
@@ -913,6 +914,7 @@ bool BeginFrame() {
     if (XR_FAILED(xrBeginFrame(g_session, nullptr))) return false;
     g_frame_begun = true;
     g_display_time = fs.predictedDisplayTime;
+    if (fs.predictedDisplayPeriod > 0) g_period_ns.store(int64_t(fs.predictedDisplayPeriod), std::memory_order_relaxed);
     if (Stereo()) {
         XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
         li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -1049,6 +1051,15 @@ void SetTags(const float (*at)[3], const float* width, int n) {
     }
 }
 
+float g_icon_at[kIcons][3];
+float g_icon_size[kIcons] = {};
+void SetIcons(const float (*at)[3], const float* size) {
+    for (uint32_t i = 0; i < kIcons; i++) {
+        g_icon_size[i] = at && size ? size[i] : 0.0f;
+        if (at) std::memcpy(g_icon_at[i], at[i], sizeof g_icon_at[i]);
+    }
+}
+
 void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
     g_last_theater.store(theater || !Stereo(), std::memory_order_relaxed);
     struct Unlock {
@@ -1172,7 +1183,31 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
                     q.size = {g_tag_width[i], g_tag_width[i] * kTagH / kTagW};
                 }
         }
-        const XrCompositionLayerBaseHeader* layers[4 + kMaxTags] = {
+        // the body's icons: each on a quad at its grab zone, turned to the head (upright, its tilt toward the eyes)
+        XrCompositionLayerQuad icons[kIcons];
+        int icon_count = 0;
+        if (!panel) {
+            Controls c;
+            {
+                std::lock_guard lock(g_controls_lock);
+                c = g_controls;
+            }
+            if (c.head_ok)
+                for (uint32_t i = 0; i < kIcons; i++) {
+                    if (g_icon_size[i] <= 0) continue;
+                    const float* p = g_icon_at[i];
+                    float dx = c.head[0] - p[0], dy = c.head[1] - p[1], dz = c.head[2] - p[2];
+                    float yaw = std::atan2(dx, dz), tilt = -std::atan2(dy, std::sqrt(dx * dx + dz * dz));
+                    XrQuaternionf qy{0, std::sin(yaw * 0.5f), 0, std::cos(yaw * 0.5f)};
+                    float sx = std::sin(tilt * 0.5f), cx = std::cos(tilt * 0.5f);
+                    XrCompositionLayerQuad& q = icons[icon_count++];
+                    q = wrist;
+                    q.subImage.imageRect = {{int32_t(kIconX[i]), int32_t(kIconY)}, {int32_t(kIconSize), int32_t(kIconSize)}};
+                    q.pose = {{qy.w * sx, qy.y * cx, -qy.y * sx, qy.w * cx}, {p[0], p[1], p[2]}};
+                    q.size = {g_icon_size[i], g_icon_size[i]};
+                }
+        }
+        const XrCompositionLayerBaseHeader* layers[4 + kMaxTags + kIcons] = {
             reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj), reinterpret_cast<XrCompositionLayerBaseHeader*>(&over)};
         XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
         ei.displayTime = g_display_time;
@@ -1184,6 +1219,8 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
             g_panel_up = panel && placed, g_theater_up = false;
         }
         bool in_play = ei.layerCount == 1;
+        for (int i = 0; in_play && i < icon_count; i++)
+            layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&icons[i]);
         for (int i = 0; in_play && i < tag_count; i++)
             layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&tags[i]);
         if (in_play && g_card_size.width > 0)
@@ -1337,4 +1374,12 @@ void Shutdown() {
     Destroy();
 }
 
+}  // namespace xr
+
+namespace xr {
+// the headset's frame rate (its display period from xrWaitFrame), 72 before the first frame
+float DisplayHz() {
+    const int64_t p = g_period_ns.load(std::memory_order_relaxed);
+    return p > 0 ? 1e9f / float(p) : 72.0f;
+}
 }  // namespace xr

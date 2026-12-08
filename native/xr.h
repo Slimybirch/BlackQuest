@@ -16,6 +16,7 @@ namespace xr {
 // render thread, before Vulkan: loader, instance, system. False: no headset, stay flat
 bool Init();
 bool Active();
+float DisplayHz();  // the headset's frame rate (72 before the first frame)
 
 // Vulkan made through the runtime (XR_KHR_vulkan_enable2): it adds the extensions it needs and picks the GPU
 bool CreateVkInstance(const VkInstanceCreateInfo& ci, VkInstance& out);
@@ -105,6 +106,12 @@ constexpr uint32_t kCardW = 768, kCardH = 432, kTipY = 448, kTipH = 112;
 // place in local space and width in metres, and EndFrame shows it there on a quad turned to the head
 constexpr uint32_t kTagX = 800, kTagW = 640, kTagH = 128, kTagStep = 144, kMaxTags = 7;
 void SetTags(const float (*at)[3], const float* width, int n);
+// the body's icons (vr_icons.cpp: ammo at the chest, grenades at the hip): icon i drawn by imgui into the same swapchain
+// at (kIconX[i], kIconY), kIconSize square, in the card's pass; SetIcons (render thread, before EndFrame) gives each
+// one's place in local space and its size in metres (0: not shown), and EndFrame shows it there turned to the head
+constexpr uint32_t kIconY = 600, kIconSize = 240, kIcons = 2;
+constexpr uint32_t kIconX[kIcons] = {0, 260};
+void SetIcons(const float (*at)[3], const float* size);
 // render thread: where the right controller's ray meets the card (0..1 across and down); false: off it or not shown
 bool CardPointer(float& u, float& v);
 // the settings panel over play (stereo): the screen's swapchain on a quad 1 m ahead of where the head looked when it

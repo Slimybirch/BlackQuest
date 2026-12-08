@@ -57,6 +57,8 @@ bool VrMeleeHidden();                          // vr_body.cpp
 int VrMagState();
 int VrMagBone();
 float VrSlide();
+int64_t VrSinceHandBusyMs();  // vr_reload.cpp: since the off hand last held a round
+constexpr int64_t kShellSettleMs = 4000;  // a shotgun's grip kept this long after a shell (VrPoseArms)
 int VrLockBone();
 float VrHandle();
 bool VrGunParts(int& mag, int& slide, float& travel, float* mid, float* up, bool& measure, float& top, float& bottom,
@@ -154,9 +156,15 @@ constexpr float kGrlTubeBack = 0.065f, kGrlTubeY = 0.018f, kGrlUnderTube = 0.035
 // muzzle, set as the hand takes the gun (LeftHold), kept on the tube by kGrlTakeMin..kGrlTakeMax
 std::atomic<float> g_grl_take_fwd{0.0f};
 constexpr float kGrlTakeMin = -0.10f, kGrlTakeMax = 0.25f;
+// the tube's travel forward as it opens (kGrl's -0.13 in vr_reload.cpp, its G_Slide 111): the gripping hand and the grab
+// spot ride it (user 2026-12-06: the hand stays on its spot of the tube as it opens; let go open, taken again there to
+// shut it, riding it back), x VrSlide (0 shut .. 1 open)
+constexpr float kGrlTubeTravel = 0.13f;
 // the grenade launcher's grab zone: from where its gripping off hand is drawn (g_grl_grab, VrPoseArms; C before K,
 // under g_lock) on this far toward the muzzle (user 2026-12-04: "there and towards the muzzle a few inches")
 constexpr float kLauncherGrabAhead = 0.075f;
+// the RPG's off hand's zone this much further toward its rocket end (user 2026-12-07: an inch or so)
+constexpr float kRpgGrabAhead = 0.025f;
 float g_grl_grab[3] = {};
 int64_t g_grl_grab_ms = 0;
 
@@ -1272,7 +1280,8 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
         Apply(Bone(c, rig[0].hand), rig[0].palm, p);
         float along = 0;
         for (int i = 0; i < 3; i++) along += (p[i] - line[i]) * gf[i];
-        for (int i = 0; i < 3; i++) gp[i] = line[i] + gf[i] * (along - kGrlTubeBack);
+        const float ride = kGrlTubeTravel * VrSlide();  // (on the tube as it's open)
+        for (int i = 0; i < 3; i++) gp[i] = line[i] + gf[i] * (along - kGrlTubeBack + ride);
         gp[0] = -gp[0], gp[2] = -gp[2];  // G into C before K
         std::lock_guard lock(g_lock);
         std::memcpy(g_grl_grab, gp, sizeof(gp));
@@ -1383,7 +1392,8 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
             float along = 0;
             for (int i = 0; i < 3; i++) along += (p[i] - line[i]) * gf[i];
             const float took = g_grl_take_fwd.load(std::memory_order_relaxed);  // where the real hand took it
-            for (int i = 0; i < 3; i++) want[i] = line[i] + gf[i] * (along - kGrlTubeBack + took);
+            const float ride = kGrlTubeTravel * VrSlide();  // riding the tube as it opens and shuts
+            for (int i = 0; i < 3; i++) want[i] = line[i] + gf[i] * (along - kGrlTubeBack + took + ride);
         }
         Apply(hand, rig[0].palm, at);
         for (int i = 0; i < 3; i++) hand.m[i * 4 + 3] = want[i] - at[i];
@@ -1441,10 +1451,19 @@ bool VrPoseArms(float yaw, float pitch, const float* frame, float (*c)[4], const
             // still; the snapshot had taken the free hand)
             static bool left_have = false;
             if (!have) left_have = false;
+            // (and a shotgun's gripping hand for 4 s after its shells went in: the game's own left hand is then still in
+            // its loading pose, palm down under the gun, for seconds, and was taken as the grip: user's video
+            // 2026-12-07, the SPAS. Its last pump grip is kept and drawn till the game's hand is back)
+            const bool shotgun = code == "SHG" || code == "SH5" || code == "RM1" || code == "RM5";
+            const bool settling = shotgun && !free_left && left_have && VrSinceHandBusyMs() < kShellSettleMs;
             Aff inv = Inverse(root);
             for (int k = 3; k < 44; k++) {
                 const bool left_hand = 3 * k >= rig[0].hand && 3 * k <= rig[0].finger_hi;
                 if (left_hand && free_left && left_have) continue;
+                if (left_hand && settling) {
+                    SetBone(c, 3 * k, Compose(root, rel[k]));
+                    continue;
+                }
                 rel[k] = Compose(inv, Bone(c, 3 * k));
             }
             if (!free_left) left_have = true;
@@ -4060,7 +4079,7 @@ void LeftHold(const Frame& f) {
         const bool m249 = held == "HVY" || held == "HV5";
         // (the grenade launcher's from its drawn hold on toward the muzzle: along's negative that way)
         const float longer = back < 0 ? kAkGrabLonger : m16 ? 0.10f : m249 ? 0.05f : 0,
-                    shorter = m16 ? -0.08f : grl ? -kLauncherGrabAhead : 0;
+                    shorter = m16 ? -0.08f : grl ? -kLauncherGrabAhead : held == "RPG" ? -kRpgGrabAhead : 0;
         float along = std::clamp(gv[0] * rot[2] + gv[1] * rot[5] + gv[2] * rot[8], shorter, longer);
         for (int i = 0; i < 3; i++) d2 += (gv[i] - rot[i * 3 + 2] * along) * (gv[i] - rot[i * 3 + 2] * along);
         // the hand from the grab point in the gun's axes (cm: x side, y up, z along the barrel), for each press
@@ -4825,7 +4844,11 @@ void VrReticleTick(X86Context& ctx) {
     {
         // the muzzle as drawn (the shot's start: VrAimShot), in the hand's axes; a pistol's barrel's way too
         float m[16], ml[3], mf[3];
-        const bool pistol = IsPistolCode(weapons::HeldCode());
+        // (a pistol's and a shotgun's reticle down the barrel as drawn: the SPAS is turned on the hand, its reticle sat off
+        // its barrel, user 2026-12-07; the shots follow the reticle)
+        const std::string held_code = weapons::HeldCode();
+        const bool pistol = IsPistolCode(held_code) || held_code == "SHG" || held_code == "SH5" || held_code == "RM1" ||
+                            held_code == "RM5";
         if (Muzzle(ctx, m) && VrGunMap(m, pistol) && VrWorldToLocal(m + 12, ml)) {
             for (int k = 0; k < 3; k++)
                 off[k] = A[k] * (ml[0] - p[0]) + A[3 + k] * (ml[1] - p[1]) + A[6 + k] * (ml[2] - p[2]);

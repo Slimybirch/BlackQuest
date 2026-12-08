@@ -268,7 +268,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
              kDynamicMax, kDynamicHold, kAutoUpdate, kVrTurn, kVrGrip, kVrReload, kVrTotest, kVrGunstock, kVrGunAngle,
              kVrStockHeight, kVrTurnSpeed, kVrViewHeight, kVrHdTextures, kVrVignette, kVrSeated,
-             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms };
+             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes };
 
 using rows::Kind;
 using rows::Row;
@@ -361,6 +361,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kVrRefresh, "REFRESH RATE"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
+    {Kind::Value, kVrDynamicRes, "DYNAMIC RESOLUTION"},
     {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Value, kVrHdTextures, "TEXTURES"},
     {Kind::Heading, -1, "TESTING"},
@@ -640,6 +641,13 @@ bool StepCheatRow(int id, int step, char (&text)[64]) {
             // blackquest: a reticle where the barrel points (the game's head-fixed crosshair hidden), or none
             if (step) o.vr_reticle = !o.vr_reticle;
             std::snprintf(text, sizeof(text), o.vr_reticle ? "ON THE BARREL" : "OFF");
+            return true;
+        case kVrDynamicRes:
+            // blackquest (user 2026-12-07: low fps in a big fight): the render resolution lowered while frames run late,
+            // back up to RENDER RESOLUTION once they hold (native/dynamic_resolution.cpp), or kept as it is
+            if (step) o.vr_dynamic_res = !o.vr_dynamic_res;
+            if (o.vr_dynamic_res) std::snprintf(text, sizeof(text), "ON (NOW %u%%)", dynres::Percent());
+            else std::snprintf(text, sizeof(text), "OFF");
             return true;
         case kVrArms: {
             // blackquest (user 2026-12-04, the forearms trailing the hands): the whole arms, half the forearm, or the

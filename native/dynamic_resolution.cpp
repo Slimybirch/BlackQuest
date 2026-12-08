@@ -12,6 +12,7 @@
 #include "common/menu.h"
 #include "common/options.h"
 #include "host.h"
+#include "xr.h"
 
 namespace dynres {
 
@@ -51,11 +52,19 @@ void Change(uint32_t to, bool up, clock::time_point now) {
 
 }  // namespace
 
+// in vr (blackquest, user 2026-12-07: 29-44 fps in a big fight): on by IN HEAVY FIGHTS, aiming at the headset's own
+// refresh rate, never above RENDER RESOLUTION (the quiet scenes look as chosen), down to the minimum
+bool Vr() { return xr::Active() && game::Opt().vr_dynamic_res; }
+bool On() { return game::Opt().dynamic_resolution || Vr(); }
+// in vr no lower than 80% of RENDER RESOLUTION, a step at a time (user 2026-12-07: down to 40% it looked terrible)
+uint32_t VrFloor(uint32_t base) { return std::min(base, (base * 4 / 5 + kStep - 1) / kStep * kStep); }
+
 uint32_t Percent() {
     const game::Options& o = game::Opt();
     uint32_t base = app::Get().render_percent;
-    if (!o.dynamic_resolution) return base;
+    if (!On()) return base;
     uint32_t lo = std::min(o.dynamic_min_percent, o.dynamic_max_percent), hi = o.dynamic_max_percent;
+    if (Vr()) hi = base, lo = VrFloor(base);
     uint32_t p = g_percent;
     return std::clamp(p ? p : base, lo, hi);
 }
@@ -65,7 +74,7 @@ void Frame() {
     auto now = clock::now();
     auto since = now - g_last;
     g_last = now;
-    if (!o.dynamic_resolution) {
+    if (!On()) {
         g_percent = 0;
         return;
     }
@@ -85,12 +94,14 @@ void Frame() {
     if (el < kWindow) return;
     float fps = float(g_frames) / std::chrono::duration<float>(el).count();
     Restart(now);
-    float target = float(std::max(o.dynamic_target_fps, 1u));
+    float target = Vr() ? xr::DisplayHz() : float(std::max(o.dynamic_target_fps, 1u));
     uint32_t lo = std::min(o.dynamic_min_percent, o.dynamic_max_percent), hi = o.dynamic_max_percent;
+    if (Vr()) hi = app::Get().render_percent, lo = VrFloor(hi);
     if (fps < target * kLow) {
         if (p <= lo) return;
         // the cost goes with the pixels, the square of the percent
         uint32_t to = Floor(uint32_t(float(p) * std::sqrt(fps / target)));
+        if (Vr()) to = p - kStep;  // (gently: a step a second)
         to = std::clamp(std::min(to, p - kStep), lo, hi);
         // a step up that the drop followed straight away: that resolution is too much for now
         if (g_raised && now - g_changed < kWindow * 3) {
