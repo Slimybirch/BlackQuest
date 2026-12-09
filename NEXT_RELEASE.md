@@ -12,3 +12,4 @@
 - Black Ops (silver guns): the game's own reload no longer takes over
 - The headset build reads the off hand's grips straight from the game's animations on your disc (no learning run)
 - M249: reloaded by hand like the real gun, every step on the game's own animation: box, top cover up, belt onto the tray, cover down, rack
+- Ragdoll deaths: enemies fall by where and with what they're hit (head, shoulders, legs, shotgun, grenades), over ledges, stopping at walls; VR settings > Enemies

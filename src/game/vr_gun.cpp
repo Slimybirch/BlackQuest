@@ -29,6 +29,7 @@
 #include "core/log.h"
 #include "d3d/stereo.h"
 #include "game/layout.h"
+#include "game/ragdoll.h"
 #include "game/vr_stocks.h"
 #include "xdk/hle.h"
 
@@ -4895,6 +4896,10 @@ bool VrLauncherAim(uint32_t& matrix, uint32_t& vel) {
     if (speed < 1e-3f || !VrGunMap(m, true)) return false;
     float d[3] = {v[0] / speed, v[1] / speed, v[2] / speed};
     if (!VrGunAim(d)) return false;
+    if (float t[3]; ragdoll::DevTarget(t)) {  // dev_ragdoll_test: at its target
+        for (int i = 0; i < 3; i++) d[i] = t[i] - m[12 + i];
+        Normalize(d);
+    }
     static const uint32_t buf = mem::AllocSystem(96, 16);
     float* h = static_cast<float*>(HostPtr(buf));
     std::memcpy(h, m, sizeof(m));
@@ -4930,6 +4935,10 @@ bool VrGrenadeAim(X86Context& ctx, uint32_t& matrix, uint32_t& vel) {
     const bool m203 = held == "BNS";
     for (int i = 0; i < 3; i++)
         m[12 + i] = mz[12 + i] - (m203 ? b[i] * kM203MuzzleBack + u[i] * kM203MuzzleDown : 0.0f);
+    if (float t[3]; ragdoll::DevTarget(t)) {  // dev_ragdoll_test: at its target
+        for (int i = 0; i < 3; i++) d[i] = t[i] - m[12 + i];
+        Normalize(d);
+    }
     static const uint32_t buf = mem::AllocSystem(96, 16);
     float* h = static_cast<float*>(HostPtr(buf));
     std::memcpy(h, m, sizeof(m));
@@ -5069,6 +5078,10 @@ void VrAimShot(X86Context& ctx) {
                 s2[0] = d[1] * s1[2] - d[2] * s1[1], s2[1] = d[2] * s1[0] - d[0] * s1[2], s2[2] = d[0] * s1[1] - d[1] * s1[0];
                 float ca = std::cos(a) * std::sin(r), sa = std::sin(a) * std::sin(r), cr = std::cos(r);
                 for (int i = 0; i < 3; i++) d[i] = d[i] * cr + s1[i] * ca + s2[i] * sa;
+                Normalize(d);
+            }
+            if (float t[3]; ragdoll::DevTarget(t)) {  // dev_ragdoll_test: every shot at its target
+                for (int i = 0; i < 3; i++) d[i] = t[i] - d[12 + i];
                 Normalize(d);
             }
             static uint32_t buf = mem::AllocSystem(32, 16);

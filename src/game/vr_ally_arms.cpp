@@ -23,6 +23,7 @@
 #include "core/log.h"
 #include "game/coop.h"
 #include "game/coop_npcs.h"
+#include "game/ragdoll.h"
 #include "xr.h"
 #include "xdk/hle.h"
 
@@ -385,6 +386,7 @@ X86_FUNC(sub_00097410) {
     uint32_t ch = R32(g_anim);
     if (!ch || R32(ch + kCharType) == 2) return;
     if (int player = coop::npcs::BodyOf(ch); player >= 0) return PartnerArms(ch, pose, player);
+    ragdoll::Composed(ch, pose);  // a flinch on the living, a ragdoll's bones in place of the death animation
     if (!Mode()) return;
     g_stat[3]++;
     Pose(ch, pose);

@@ -28,6 +28,7 @@
 #include "game/coop_shots.h"
 #include "game/coop_world.h"
 #include "game/layout.h"
+#include "game/ragdoll.h"
 #include "game/weapons.h"
 #include "xdk/hle.h"
 #include "xr.h"
@@ -1623,14 +1624,33 @@ X86_FUNC(sub_00205C60) {
         n.partner = coop::shots::SteppingPartner();
         n.shooter = n.partner ? coop::CurrentPartner() : coop::LocalPlayer();
     }
+    ragdoll::Death(ch, R32(ctx.esp + 0x10), G<float>(ctx.esp + 0x14));
     __imp__sub_00205C60(ctx, base);
+}
+
+// blackquest, ragdoll.cpp's dev_ragdoll_kill: a character killed as the partner's kills are played (Kill), the
+// game's own death from this copy's player along dir
+bool coop::world::DevKill(X86Context& ctx, uint32_t ch, const float* dir) {
+    uint32_t control = R32(ch + kCharControl);
+    if (R32(ch + kCharState) != 0 || !control || R32(control + kControlActive) != 1) return false;
+    uint32_t noise = NoiseClass(0);
+    if (!noise) return false;
+    if (!g_dir) g_dir = mem::AllocSystem(16, 16);
+    std::memcpy(HostPtr(g_dir), dir, 16);
+    G<float>(ch + kCharHealth) = 0.0f;
+    static constexpr hle::Map kDieMap =
+        hle::Make({hle::eax, hle::stack, hle::stack, hle::stack, hle::stack, hle::stack, hle::stack});
+    hle::Call(ctx, kDie, kDieMap, {noise, R32(kDeathMgr), ch, 0, g_dir, std::bit_cast<uint32_t>(200.0f), Player()});
+    return true;
 }
 
 // To a ragdoll, eax the character, ecx the pool, plain ret; its one call 0x205665. Its name is still there
 X86_EXTERN_FUNC(__imp__sub_001DA240);
 X86_FUNC(sub_001DA240) {
     Died(ctx.eax, "ragdoll");
+    uint32_t ch = ctx.eax;
     __imp__sub_001DA240(ctx, base);
+    ragdoll::Start(ctx, ch);  // blackquest: our ragdoll takes the corpse's bones from here
 }
 
 // A character let go, stdcall (pool, character), ret 8: dead (+0x384 2), a corpse (1) or gone, unloaded (0)
@@ -1638,6 +1658,7 @@ X86_EXTERN_FUNC(__imp__sub_001DA1A0);
 X86_FUNC(sub_001DA1A0) {
     uint32_t ch = R32(ctx.esp + 8);
     uint32_t state = ch ? R32(ch + kCharState) : 1;
+    ragdoll::Release(ch);
     if (state == 2) Died(ch, "dead");
     else if (state == 0) {
         int s = SlotOf(ch);
@@ -1659,6 +1680,7 @@ X86_FUNC(sub_001E7FF0) {
     __imp__sub_001E7FF0(ctx, base);
     PartnerTriggers(ctx, mgr);
     coop::npcs::LogicTick(ctx);  // where the spawners' tick would make them: the host's enemies made here
+    ragdoll::Tick(ctx, R32(kWorld) ? G<float>(R32(kWorld) + layout::kTimerDt) : 0.0f);  // blackquest: after the characters' bones are made, before they're drawn
 }
 
 // A kind 3 prop's state change, eax the prop; to destroyed, 0 (ret 8): from its damage 0x1E8C50 and its other hurts

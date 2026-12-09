@@ -17,6 +17,7 @@
 #include "core/input.h"
 #include "core/log.h"
 #include "game/layout.h"
+#include "game/ragdoll.h"
 #include "xdk/hle.h"
 #include "xr.h"
 
@@ -95,7 +96,7 @@ void VrRequestThrow(int hand) { g_throw_hand.store(hand); }
 bool VrTakeThrow(float* pos, float* vel) {
     int hand = g_throw_hand.exchange(-1);
     if (hand < 0) return false;
-    if (!VrHandWorld(hand, pos, vel)) {
+    if (!VrHandWorld(hand, pos, vel) && !(ragdoll::DevThrowFrom(pos) && (vel[0] = vel[1] = vel[2] = 0, true))) {
         LOGR("vr grenade: a throw asked for, the hand not known: none");
         return false;
     }
@@ -114,6 +115,12 @@ bool VrTakeThrow(float* pos, float* vel) {
     float gain = kThrowGain + kThrowGrow * std::max(0.0f, hand_speed - kThrowFrom);
     gain = std::min(gain, hand_speed > 1e-3f ? kThrowMax / hand_speed : gain);
     for (int i = 0; i < 3; i++) vel[i] *= gain;
+    if (float t[3]; ragdoll::DevTarget(t)) {
+        // dev_ragdoll_test: lobbed to land at its target in 0.9 s
+        constexpr float kT = 0.9f;
+        for (int i = 0; i < 3; i++) vel[i] = (t[i] - pos[i]) / kT;
+        vel[1] += 4.9f * kT;
+    }
     g_thrown_ms = NowMs();
     PlayThrowSound();
     LOGR("vr grenade: thrown from %.2f %.2f %.2f at %.2f %.2f %.2f m/s (the hand %.1f m/s, x%.2f)", pos[0], pos[1], pos[2],

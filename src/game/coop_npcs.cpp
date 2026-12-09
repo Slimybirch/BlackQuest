@@ -21,6 +21,7 @@
 #include "core/log.h"
 #include "game/coop.h"
 #include "game/coop_npcs.h"
+#include "game/ragdoll.h"
 #include "game/coop_shots.h"
 #include "game/coop_world.h"
 #include "game/layout.h"
@@ -716,6 +717,15 @@ void LevelReset() {
 
 const Counters& Count() { return g_count; }
 
+// blackquest, ragdoll.cpp's dev_ragdoll_test: a dead enemy made again by its own spawner (as a host's puppet is)
+bool DevRespawn(X86Context& ctx, uint64_t name) {
+    const uint32_t s = Spawner(name);
+    if (!s) return false;
+    static constexpr hle::Map kMap = hle::Make({hle::esi});
+    hle::Call(ctx, kSpawn, kMap, {s});
+    return world::LiveCharacter(name) != 0;
+}
+
 }  // namespace coop::npcs
 
 using namespace coop::npcs;
@@ -854,6 +864,7 @@ X86_FUNC(sub_001E74B0) {
 
 X86_EXTERN_FUNC(__imp__sub_001DF830);
 X86_FUNC(sub_001DF830) {
+    ragdoll::Blast(ctx.ecx, R32(ctx.esp + 0x10), G<float>(ctx.esp + 0xC));  // its centre, living or dead (cosmetic)
     if (IsBody(ctx.ecx) || (HostOwned(ctx.ecx) && !coop::world::Applying())) return Return(ctx, 0, 7);
     __imp__sub_001DF830(ctx, base);
 }

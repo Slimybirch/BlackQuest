@@ -23,6 +23,10 @@ def ondevice = project.hasProperty("ondevice")
 def ondeviceOut = new File(rootDir, "out/ondevice")
 if (project.hasProperty("ondeviceOut")) ondeviceOut = file(project.ondeviceOut)
 def ondeviceStage = new File(ondeviceOut, "stage-game")
+// blackquest: -Pragdoll, the ragdoll test build: its own package and name, so it installs beside the game with its own
+// settings, logs and saves; src/game/ragdoll.cpp switches itself on by the package's folder (no cmake argument: a new
+// one would be a new native build folder, every recompiled partition again). it holds libmain.so: never published
+def ragdoll = project.hasProperty("ragdoll")
 
 android {
     namespace "com.slimybirch.blackquest"
@@ -30,7 +34,7 @@ android {
     ndkVersion "28.2.13676358"
 
     defaultConfig {
-        applicationId "com.slimybirch.blackquest"
+        applicationId ragdoll ? "com.slimybirch.blackquest.ragdoll" : "com.slimybirch.blackquest"
         minSdk 29
         targetSdk 34
         // -PversionCode=<n> -PversionName=<name>: the release workflow sets them from the tag
@@ -97,6 +101,11 @@ android {
     }
 
     sourceSets {
+        if (ragdoll) {
+            // the launcher's name, "BlackQuest Ragdoll", over main's
+            release { res.srcDirs += "src/ragdoll/res" }
+            debug { res.srcDirs += "src/ragdoll/res" }
+        }
         main {
             java.srcDirs += new File(sdlDir, "android-project/app/src/main/java")
             if (ondevice) {

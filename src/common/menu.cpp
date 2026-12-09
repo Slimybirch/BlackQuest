@@ -269,7 +269,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
              kDynamicMax, kDynamicHold, kAutoUpdate, kVrTurn, kVrGrip, kVrReload, kVrTotest, kVrGunstock, kVrGunAngle,
              kVrStockHeight, kVrTurnSpeed, kVrViewHeight, kVrHdTextures, kVrVignette, kVrSeated,
-             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes, kVrAltEyes, kVrShake };
+             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes, kVrAltEyes, kVrShake, kVrRagdoll };
 
 using rows::Kind;
 using rows::Row;
@@ -352,6 +352,8 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kVrReticle, "RETICLE"},
     {Kind::Value, kVrArms, "ARMS"},
     {Kind::Value, kVrWallPull, "GUN AT WALLS"},
+    {Kind::Heading, -1, "ENEMIES"},
+    {Kind::Value, kVrRagdoll, "RAGDOLL DEATHS"},
     {Kind::Heading, -1, "HEIGHT"},
     {Kind::Value, kVrCalibrate, "STAND STRAIGHT AND PRESS"},
     {Kind::Value, kVrSetup, "FIRST LAUNCH SETUP"},
@@ -609,6 +611,12 @@ bool StepCheatRow(int id, int step, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "%s", kNames[std::min(o.vr_vignette, 3u)]);
             return true;
         }
+        case kVrRagdoll:
+            // blackquest: enemies die as ragdolls, pushed by where and with what they're hit (ragdoll.cpp), or the
+            // game's own death animations
+            if (step) o.ragdoll = !o.ragdoll;
+            std::snprintf(text, sizeof(text), o.ragdoll ? "ON" : "OFF");
+            return true;
         case kVrSeated:
             // blackquest: sitting: the view raised to standing height, no real crouch
             if (step) o.vr_seated = !o.vr_seated;

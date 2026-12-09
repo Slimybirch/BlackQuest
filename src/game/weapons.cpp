@@ -1093,8 +1093,14 @@ std::string HeldCode() {
 }  // namespace weapons
 
 // dev testing in the headset without the controllers: dev_give in the app's folder holds weapon codes ("AK1", or
-// several: each for 10 s, then the next), given once a level has run a few seconds, retried till it's in hand
+// several: each for 10 s, then the next), given once a level has run a few seconds, retried till it's in hand.
+// With dev_ragdoll_test the next comes when ragdoll.cpp asks (a kill seen with this one), not by time
+std::atomic<bool> g_give_next{false};
+void DevGiveNext() { g_give_next.store(true); }
+std::atomic<bool> g_give_done{false};
+bool DevGiveDone() { return g_give_done.load(); }  // the list's last given (or given up on)
 void DevGive(X86Context& ctx) {
+    static const bool by_kill = std::filesystem::exists(app::ExeDir() / "dev_ragdoll_test");
     static std::vector<std::string> list = [] {
         std::ifstream f(app::ExeDir() / "dev_give");
         std::vector<std::string> v;
@@ -1106,6 +1112,10 @@ void DevGive(X86Context& ctx) {
                 const std::string n = e.path().filename().string();
                 if (n.rfind("dev_give_", 0) == 0 && n.size() > 9) v.push_back(n.substr(9));
             }
+        // (the ragdoll test: the pistol, mission 1's own, first: once another is given it sits in the other slot,
+        // which a give leaves alone)
+        if (std::filesystem::exists(app::ExeDir() / "dev_ragdoll_test"))
+            std::stable_partition(v.begin(), v.end(), [](const std::string& c) { return c == "PST"; });
         return v;
     }();
     static double since = 0, last = 0, got = 0;
@@ -1114,6 +1124,11 @@ void DevGive(X86Context& ctx) {
     Level l;
     static bool told_list = false, told_level = false;
     if (!list.empty() && !told_list) told_list = true, LOGR("weapons: dev_give list of %zu", list.size());
+    if (by_kill && tries >= 10) {
+        // (the ragdoll test: a gun that won't come is skipped, not the end of the list)
+        if (at + 1 < list.size()) LOGR("weapons: dev_give %s skipped", list[at].c_str()), at++, tries = 0;
+        else g_give_done.store(true);
+    }
     if (list.empty() || tries >= 10 || !ReadLevel(l)) {
         if (!list.empty() && tries < 10 && !told_level) told_level = true, LOGR("weapons: dev_give waits for a level");
         since = 0;
@@ -1131,8 +1146,10 @@ void DevGive(X86Context& ctx) {
         if (!got) got = now;
         // (20 s each while the game's reloads are recorded, dev_dumpreload: three of its reload taps a gun)
         static const double hold = std::filesystem::exists(app::ExeDir() / "dev_dumpreload") ? 20 : 10;
-        if (now - got > hold && at + 1 < list.size()) at++, got = 0, tries = 0;
-        else if (at + 1 >= list.size()) tries = 10;  // the last one given: done (a test may change it after)
+        if (by_kill ? at + 1 < list.size() && g_give_next.exchange(false) : now - got > hold && at + 1 < list.size())
+            at++, got = 0, tries = 0;
+        else if (at + 1 >= list.size() && (!by_kill || g_give_next.exchange(false)))
+            tries = 10, g_give_done.store(true);  // the last one given: done (a test may change it after)
         return;
     }
     last = now;

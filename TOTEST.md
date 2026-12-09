@@ -12,6 +12,12 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] Ragdoll deaths in the game (VR settings > ENEMIES > RAGDOLL DEATHS, on by default): head shot head back first, shoulder turns that way, leg sweeps out and they pitch forward, shotgun throws them back, grenade throws them hard and they stop at walls; OFF gives the game's death animations again (confirm)
+- [ ] Ragdoll test build (BlackQuest Ragdoll app): a killed enemy goes limp and falls by the hit, no death animation; the body lies on the floor without sinking into it or floating, limbs not bent the wrong way (auto: ragdoll_start, ragdoll_sleep) (confirm)
+- [ ] Ragdoll: an enemy killed at a window or railing goes over and falls to the ground below, still drawn there (auto: ragdoll_fall) (confirm)
+- [ ] Ragdoll: a shot into a dead body pushes it; a grenade or rocket throws bodies outward (auto: ragdoll_corpse_shot, ragdoll_blast) (confirm)
+- [ ] Ragdoll: a living enemy flinches where it's hit (head back, shoulder turned, leg kicked) and carries on; harder with the shotgun, M249 and magnum than the pistol (auto: ragdoll_flinch) (confirm)
+- [ ] Ragdoll: no stutter with several bodies falling at once (`ragdoll: 5 s:` in black.log: the tick's avg and max us) (confirm)
 - [ ] M249: a box taken from the chest, or pulled from the gun with rounds, shows its belt in the hand (confirm)
 - [ ] M249 reload by hand, every step on the game's animation: box out (A) and a fresh one in, grip the top cover's back and lift it open, grip the belt and lift it onto the tray, push the cover shut, rack the handle; the off hand holds each part with the game's grip and the parts follow the hand; it won't fire with the cover open or before the rack (auto: m249_cover_open, m249_belt_laid, m249_cover_shut, rack:HVY) (confirm)
 - [ ] Mission 1's start: A clears the message and the pistol keeps its magazine (`A in the level's first 2 s` in black.log) (confirm)

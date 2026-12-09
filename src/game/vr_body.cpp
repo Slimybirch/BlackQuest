@@ -17,6 +17,7 @@
 #include "core/log.h"
 #include "core/input.h"
 #include "game/layout.h"
+#include "game/ragdoll.h"
 #include "xdk/hle.h"
 
 #include "common/options.h"
@@ -285,6 +286,8 @@ void DevPad(input::Pad& pad) {
     bool play = now - g.play_ms < 2000;
     if (start && !play && now % 1500 < 150) pad.analog[0] = 255;
     if (fire && play && now % 3000 < 400) pad.analog[7] = 255;
+    // dev_ragdoll_test: pulls of 0.15 s every 0.45 s while it has a target (semi-autos and the magnum's break too)
+    if (play && ragdoll::DevFire()) pad.analog[7] = now % 450 < 150 ? 255 : 0;
     // dev_altfire: the off hand's trigger (the M203's) pulled now and then in play, between dev_autofire's, held as
     // many ms as the file says (300 if none), every 6 s
     static const int alt_ms = [] {

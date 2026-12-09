@@ -114,11 +114,10 @@
 - [x] user: smoke in explosions perfect, melee with the gun hidden good; flash sprite wanted back (Phase 4)
 
 ## Wishlist (user, 2026-11-20)
-- [ ] ragdoll deaths: the xbe has no ragdoll or physics engine (no Havok/ragdoll strings; deaths are canned
-      animations). Doable as our own layer: at death take the body's bone matrices, run a small verlet ragdoll
-      (joint limits, a ground and world collision through the game's ray queries), and write the bones back
-      each frame in place of the death animation. Needs the skeleton/bone update and the death hook (co-op
-      0x1DA240/0x1DA1A0 area); a big job, after Phase 6. In co-op each copy would run its own (cosmetic only).
+- [x] ragdoll deaths (user 2026-12-09: "perfect"): src/game/ragdoll.cpp, NOTES 2026-12-09; in the game, on by
+      default (VR settings > ENEMIES > RAGDOLL DEATHS); the test build (gradle -Pragdoll:
+      com.slimybirch.blackquest.ragdoll) kept on the headset. Hit places, shotgun and grenade throws, walls held.
+      Left: a real window/railing fall seen in play. In co-op each copy runs its own (cosmetic only).
 - [x] (built 2026-11-24, not run) silencer by hand (vr_silencer.cpp): a holster on the left hip for a gun whose
       silencer the player has (seen on it, or put on), grip there takes it, within 4 cm of the muzzle along the barrel
       it lines up, one ~60 degree clockwise twist locks it (weapon+0x108 on), grip at the muzzle and the reverse

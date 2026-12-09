@@ -6,6 +6,7 @@
 
 #include "common/options.h"
 #include "game/layout.h"
+#include "game/ragdoll.h"
 #include "xdk/hle.h"
 #include "app/app.h"
 
@@ -92,6 +93,7 @@ X86_EXTERN_FUNC(__imp__sub_001E74B0);
 void CheatTakeDamage(X86Context& ctx, uint8_t* base) {
     const uint32_t victim = ctx.ecx, attacker = R32(ctx.esp + 0x18), esp = ctx.esp;
     Doomed doomed = Doom(victim, attacker);
+    ragdoll::Hit(ctx);  // the hit's point, way and power: a flinch, or the ragdoll's push if it kills
     // the AK-47's hits 20% harder (user 2026-11-29): the game works the damage out inside, so the health it took
     // is taken a fifth again; when that would kill, the hit runs again from a sliver (as one-hit kill), so the
     // death is the game's own (its args are only read, still on the stack)

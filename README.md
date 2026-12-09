@@ -29,6 +29,10 @@ or endorsed by them.
   crouch with the right stick.
 - **The silencer** as the game does it: picked up, it's fitted with the game's own animation; grip it to take it off,
   grip the end of the barrel to put it back on.
+- **Ragdoll deaths**: enemies go limp and fall where the shot puts them instead of playing a canned animation. A
+  head shot snaps the head back, a shoulder hit turns them that way, a leg shot sweeps the leg out and they pitch
+  forward, a shotgun throws them back and a grenade throws them hard. Bodies fall from ledges and over railings,
+  stop against walls and lie where they land. Our own lightweight physics, on in VR settings > Enemies.
 - **Haptics** tuned per weapon (heavier guns kick harder), light touches as your hands find the magazine, the slide
   and pickups.
 - **The game's reticle dot** where the barrel points, in its usual colours (black for things that burn, red for

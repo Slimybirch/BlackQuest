@@ -3759,3 +3759,114 @@ reload animation. Built, not run on the headset.
 - The M249's belt on a box in the hand (user 2026-12-09): VrHandMag puts its four rounds (102..111) on the held box
   (99) at the disc's in-box poses ("HVY:bt102".. their first, frame 95), when the box has rounds (from the chest, or
   pulled loaded from the gun). Not on a dropped box (a drop draws every row on one pose). Needs the disc grips.
+
+### 2026-12-09: ragdoll engine (test build)
+
+- **What**: src/game/ragdoll.cpp/.h, our own verlet ragdoll (the xbe has none). 20 particles at the soldier's joints
+  (bones 1 3 4 5 11 15 18 19-24 6 7 9 10 12 13 of the 25-bone skeleton in NOTES 2026-12-04, plus a head top made
+  from the head), 54 distance constraints (rigid pelvis, chest and head blocks; ranges for the spine's bend and
+  twist, the feet, the folds of elbows and knees; minimum distances keeping hands and knees out of the body), cone
+  limits (spine on pelvis, neck on chest, hips, shoulders), hinges at elbows and knees (bent only the way they were
+  at the death, else forward/back), gravity, damping, friction, sleep. 5 distance passes, the limits, 2 more.
+  Bones back from particles: pelvis and chest frames from three points, every other segment swung from its parent
+  onto its own line (no twist of its own); each bone kept where it sat in its segment at the death. Written in
+  model space (the character's rows +0x70/+0x80/+0x90, feet +0xA0) into both halves of the pose's double buffer.
+- **Hooks** (no recompile, calls added in existing wrappers): vr_ally_arms.cpp's 0x97410 wrapper (after the
+  composition: a living character's flinch and its joints tracked for the death's velocity, a ragdoll's bones
+  written over the death animation); cheats.cpp CheatTakeDamage (TakeDamage 0x1E74B0: the hit); coop_world.cpp's
+  0x205C60 (the death's &dir and damage, when no TakeDamage came first), 0x1DA240 (to a corpse: the ragdoll starts
+  after it), 0x1DA1A0 (let go: dropped), 0x1E7FF0 (the logic tick, after the characters' update: stepped and
+  written; dt the world timer's +0x1C); coop_npcs.cpp's 0x1DF830 (blast); coop_shots.cpp's 0x1DB7B0 (the player's
+  bullet: a ray-sphere test against ragdoll particles, the game's bullets don't hit corpses).
+- **TakeDamage's arguments** (thiscall ecx the victim, ret 0x1C), from the bullet's hit 0x1D89E0 (its call at
+  0x1D8B31, `call [edx+0x20]`; the characters' vtable 0x28C1E8, +0x20 TakeDamage, +0x2C the blast 0x1DF830, +0x48
+  the melee 0x1DFA90): 1 the hit record (+0 the point, read movaps at 0x1E75E1; +0x24 the victim, +0x2C the part),
+  2 &dir (the bullet's +0x80), 3 damage (float, after range falloff), 4 the part (byte), 5 the weapon type, 6 the
+  attacker (weapon +0xF0), 7 a flag. Headset: the record's point lands 0.8-1.5 m over the victim's feet, the way a
+  unit vector: both as read. Enemies' shots on allies: damage 26.
+- **The blast** 0x1DF830 (thiscall, ret 0x1C): [esp+0xC] damage, [esp+0x10] &centre (the character's +0xA0 is
+  taken from it at 0x1DF8B7); it runs for corpses too (its +0x384 check comes after), so bodies get each blast.
+- **The line test** 0x1DAFF0 (as the reticle): flags 1 = the static world alone (bit 0 the BSP at world+0x49D8;
+  0x6F the entities through 0x1CDDE0); result +0 the point, +0x10 taken as the normal where it is unit length and
+  faces the ray (else the ray's reverse), +0x20 the fraction, +0x24 the entity.
+- **World collision**: each particle a ground plane from a ray down (0.45 m over it to 4 m under), refreshed for
+  particles never cast, moved 5 cm sideways since, or 0.5 s old, the most moved first; a plane counts within 0.45 m
+  sideways of where it was cast, so a body going over a ledge drops as its particles get new rays. Sideways moves
+  quicker than 1.8 m/s get a swept ray (walls, railings: what's over a railing goes over it). Budget 6 rays a
+  frame for all bodies. The corpse's own place follows the pelvis by the game's teleport 0x1CCCA0 when the body is
+  1 m away or 1.2 m below it (dev_ragdoll_nofollow off), so it isn't left (or culled) up on the ledge.
+- **Start**: the death's velocity from the last two compositions (the torso's for all, limbs' swing over it kept to
+  2 m/s, all to 6 m/s), plus the killing hit's push (a gaussian 0.25 m about the point, power by gun: pistol 1.6,
+  SMGs 1.8, rifles 2.4, M249 and magnum 3, sniper 4.5, shotgun 1 a pellet; an AI attacker damage/40) and a blast's
+  (7 m/s outward and up, less to 8 m). 12 bodies kept (the oldest given back to the game), 4 awake (the oldest put
+  to sleep). Asleep: mean speed under 0.12 m/s for 0.8 s (or 15 s), then only written each frame.
+- **Living**: a flinch, the bones under the nearest joint's part turned about it (neck 15, mid spine 5, lower spine
+  2, shoulder 19/20, elbow 21/22, hip 3/4) along the shot, rising in 60 ms, gone at 300 ms, power x 0.11 rad (max
+  0.55); the game's animation and AI untouched.
+- **The test build**: gradle -Pragdoll sets the applicationId com.slimybirch.blackquest.ragdoll and the name
+  "BlackQuest Ragdoll" (app/src/ragdoll/res over main's); no cmake argument (a new one is a new .cxx folder, every
+  partition again), the engine turns itself on when its files folder is the ragdoll package's. In the game it is
+  off: black.toml `ragdoll = true` would turn it on. Built in S:\BlackQuest-ondevice (its 5s5x3n2j native folder:
+  only the host files rebuilt, a minute). It needs the game files in its own folder: the ISO pushed to
+  Android/data/com.slimybirch.blackquest.ragdoll/files/assets/Black.iso (adb push: read fine), or all-files access.
+- **Dev markers** (the test package's files folder): dev_ragdoll_kill (every 6 s) / dev_ragdoll_kill_<s>: the
+  nearest living enemy killed the way co-op plays a partner's kill (coop::world::DevKill: health 0, the death
+  0x205C60 from the player); dev_ragdoll_pin: that one kept 2.5 m ahead of the eye its last 1.5 s; dev_ragdoll_lift:
+  bodies start 3 m up (a fall); dev_ragdoll_log: each body every 2 s; dev_ragdoll_nofollow; dev_ragdoll_off.
+  The log: a line per start, sleep, fall over 2 m, and every 5 s the tick's avg/max us and rays.
+- **Headset runs** (dev_autostart, mission 1, dev_fakehands, dev_god, dev_hidearms): round 1, bodies start, land and
+  sleep (pelvis 0.7-0.9 m down, head level with it: lying), but 14 rays a frame at 13-36 us each made the tick
+  100-370 us avg; round 2, rays only where needed (1-3 a frame), the tick 40-80 us avg; a start speed of 9 m/s seen
+  (a hand thrown by an animation blend): now the torso's velocity with limbs capped; round 3, dev_ragdoll_lift:
+  every body fell 3 m and lay on the floor below (fell 3.7-3.8 m, all 20 particles over ground), a screenshot shows
+  a body lying whole on its back, arms out; some took 12-15 s to sleep (a jitter of the limits); round 4, damped
+  harder near rest: asleep in 1.7-4.6 s. **Cost**: the tick 23-85 us avg with 0-1 awake and 8-9 bodies kept,
+  max 0.3-1.3 ms in a 5 s window (a kill's own game call is in it); the solver alone ~10 us a body a frame; a ray
+  13-36 us.
+- **Unverified**: the look in motion (only stills); a real ledge or railing fall (the lift test only); corpse shots
+  (dev_autofire's shots never crossed a body: no "a shot into the body" line) and blasts; the flinch's look (it
+  ran: hits from allies' fire, power 0.8); the player's own hits' power table; whether +0x10 of the line test's
+  result is the normal; whether the corpse is culled when its place is left behind (follow is on); deaths of other
+  skeletons (left to the game, logged).
+- dev_ragdoll_test (the ragdoll build's shoot-each-gun test, user 2026-12-09), with dev_give_<CODE> files, dev_shells,
+  dev_fakehands, dev_god, dev_autostart: the nearest living enemy anywhere in the level (AnyEnemy; Nearest stops at
+  40 m) pinned 5 m ahead, every shot, launched round and thrown grenade aimed at its chest (or its waist for
+  explosives: ragdoll::DevTarget in VrAimShot, VrLauncherAim, VrGrenadeAim, VrTakeThrow), the trigger pulsed (DevFire
+  in DevPad), allies' damage to it zeroed (DevShielded in Hit: they killed the targets first); once it's down, 3 s,
+  then dev_give's next gun (DevGiveNext; the pistol first, a gun that won't come skipped) and fired only once it's in
+  hand; none alive: the last one's spawner (its name kept from life: a dead one's is cleared) makes it again
+  (coop::npcs::DevRespawn, 0x1B3030). After the list, hand grenades (a throw from in front of the eyes:
+  DevThrowFrom, the dev hands have no world place).
+- Run 4 (mission 1): all 17 guns killed with that gun, the RPG, grenade launcher and hand grenade each by their blast
+  ("start ... (blast ...)"); bodies settled in 1.8-3.4 s, fell 0.70-0.82 m; the tick 90-200 us average, worst frames
+  ~1 ms; no crash. Clips (left eye, out/ragdoll/review): an MP5 kill (falls back in ~0.4 s, then slides ~0.5 m along
+  the floor: friction to look at), the RPG's (the body thrown up and back through the smoke) and a hand grenade's.
+  The blast's start line logged power 0 (the push is BlastImpulse's, ~6.5 m/s close): now it logs that push.
+- Weight and no slide (user 2026-12-09: bodies slid ~0.5 m after landing, wanted weight): gravity x1.5, the floor's
+  kept sideways speed 0.55 -> 0.2 a frame, a part within 1.5 cm of the floor counts as on it (a resting body barely
+  pressed in, so it got no friction), under 0.8 m/s along the floor it stops dead; the shots' pushes x0.65, the start
+  speed cap 6 -> 4.5 m/s. The sleep line now gives the pelvis's travel across, all and after 0.6 s. Headset (SPAS,
+  AK, a grenade): after landing 0.00-0.06 m on the SPAS's and the grenade's (0.23), the AK's 0.45 (still falling back
+  at 0.6 s: the clip shows it lying still once down); settled 1.4-2.7 s. Clips out/ragdoll/review/4_, 5_.
+- The test's target 4.5 m straight ahead (1.4 m left put it behind a table); dev_hidearms and dev_fakehands_right
+  keep the gun off the view for recordings. Only dev_give's guns fire (the level's pistol took the first kill).
+- (user, after the heavier try) gravity and the shots' pushes back to normal (9.81, x1, start cap 6 m/s); the floor's
+  grip kept. The killing hit by where it struck (DeathImpulse): a shotgun throws the whole body back (kShotgunThrow
+  4 m/s, more at the hit, 0.8 up); the head: the head's point pushed hardest (it goes back first); a shoulder or that
+  arm: pushed there, the other shoulder pulled forward (the body turns that way); a leg: its knee, ankle and toe swept
+  back (1.8x), the trunk and head pushed toward the shooter (0.55x: it pitches forward over it); else as any hit.
+  Where it struck: the player's bullet's line (Shot keeps it) against the victim's latest joints (StruckAt), the
+  nearest within 35 cm; the hit record's point is coarse (a head shot read 1.44 m up, the shoulders read as the head
+  or the body). The neck's point goes to the nearer shoulder (or the head, above it).
+- Headset (AK aimed at the head, each shoulder, the right knee; SPAS at the chest): read as aimed every time; the
+  SPAS's bodies thrown 2.2-3.0 m; settled 1.6-2.1 s. Clips out/ragdoll/review/6_ to 10_.
+- Blasts (user: a grenade's push very large): kBlastThrow 15 m/s at the blast (was 7), less by distance to 8 m, more
+  up (0.6). The first try threw bodies 11-13 m and 4 m down: through the warehouse's walls (only 1-2 of the 20 parts
+  were swept a frame). Now while the pelvis moves over 1.2 m/s, the pelvis's and chest's moves are swept every frame
+  and a hit takes the whole body back off the wall, its speed into it gone ("thrown into a wall, held off it"). Headset
+  (hand grenades only, no dev_give list: grenades from the start): bodies thrown 1.7-5.2 m, against the walls 2-3
+  times each, none through; fell 0.35-0.72 m (the floor); settled 2.3-3.9 s. The grenade's smoke hides most of the
+  flight in the recordings (review/11_, 12_).
+- In the game (user 2026-12-09: "perfect", commit it): VR settings > ENEMIES > RAGDOLL DEATHS (menu.cpp kVrRagdoll),
+  `ragdoll` on by default; Enabled() reads it each call (was fixed at the first: the row now takes at the next
+  death). The test build is kept on the headset for the user's own tests.
