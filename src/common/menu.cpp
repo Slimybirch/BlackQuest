@@ -63,6 +63,7 @@ void StepStickMode(int step);
 // native/dynamic_resolution.cpp: the render resolution in use, percent of the screen's
 namespace dynres {
 uint32_t Percent();
+bool AltEyes();
 }  // namespace dynres
 
 // native/update.cpp: the activity asks GitHub for a newer release and says what it found
@@ -268,7 +269,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
              kDynamicMax, kDynamicHold, kAutoUpdate, kVrTurn, kVrGrip, kVrReload, kVrTotest, kVrGunstock, kVrGunAngle,
              kVrStockHeight, kVrTurnSpeed, kVrViewHeight, kVrHdTextures, kVrVignette, kVrSeated,
-             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes };
+             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes, kVrAltEyes, kVrShake };
 
 using rows::Kind;
 using rows::Row;
@@ -343,6 +344,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kVrTurn, "TURNING"},
     {Kind::Value, kVrTurnSpeed, "SMOOTH TURN SPEED"},
     {Kind::Value, kVrVignette, "VIGNETTE WHILE MOVING"},
+    {Kind::Value, kVrShake, "SCREEN SHAKE"},
     {Kind::Value, kVrSeated, "SEATED MODE"},
     {Kind::Heading, -1, "HANDS"},
     {Kind::Value, kVrGrip, "OFF-HAND GRIP"},
@@ -362,6 +364,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kVrRefresh, "REFRESH RATE"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
     {Kind::Value, kVrDynamicRes, "DYNAMIC RESOLUTION"},
+    {Kind::Value, kVrAltEyes, "EYES DRAWN"},
     {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Value, kVrHdTextures, "TEXTURES"},
     {Kind::Heading, -1, "TESTING"},
@@ -642,6 +645,19 @@ bool StepCheatRow(int id, int step, char (&text)[64]) {
             if (step) o.vr_reticle = !o.vr_reticle;
             std::snprintf(text, sizeof(text), o.vr_reticle ? "ON THE BARREL" : "OFF");
             return true;
+        case kVrShake:
+            // blackquest (user 2026-12-08): the game's shake of its camera (explosions) a little less, or none
+            if (step) o.vr_screen_shake = !o.vr_screen_shake;
+            std::snprintf(text, sizeof(text), o.vr_screen_shake ? "ON (A LITTLE LESS)" : "OFF");
+            return true;
+        case kVrAltEyes: {
+            // blackquest (user 2026-12-08, Black-VR's way): both eyes every frame, or in turns (one a frame) when even
+            // the lowest dynamic resolution can't hold the rate, or always in turns
+            static const char* kAlt[] = {"BOTH EVERY FRAME", "IN TURNS WHEN HEAVY", "ALWAYS IN TURNS"};
+            if (step) o.vr_alt_eyes = (o.vr_alt_eyes + 3 + uint32_t(step)) % 3;
+            std::snprintf(text, sizeof(text), "%s%s", kAlt[o.vr_alt_eyes % 3], dynres::AltEyes() ? " (NOW IN TURNS)" : "");
+            return true;
+        }
         case kVrDynamicRes:
             // blackquest (user 2026-12-07: low fps in a big fight): the render resolution lowered while frames run late,
             // back up to RENDER RESOLUTION once they hold (native/dynamic_resolution.cpp), or kept as it is

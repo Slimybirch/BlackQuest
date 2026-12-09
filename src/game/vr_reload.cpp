@@ -739,6 +739,18 @@ bool HeldMagOf(const xr::Hand& h, float yaw, float pitch, float hold, float* mid
 
 }  // namespace
 
+// a gun's parts from the table, whether or not ours reloads it now (vr_gun.cpp learns the game's grips with the
+// hold-off off, dev_dumpreload): its magazine bone and middle, its rack part and point, shells or a launcher's round
+bool VrPartsOf(const std::string& code, int& mag, float* mid, int& rack_bone, float* rack, bool& shells) {
+    auto it = kParts.find(code);
+    if (it == kParts.end()) return false;
+    const GunParts& p = it->second;
+    mag = p.mag, rack_bone = p.rack_bone, shells = p.shells || p.launcher;
+    std::memcpy(mid, p.mid, 12);
+    std::memcpy(rack, p.rack, 12);
+    return true;
+}
+
 // render thread (vr_icons.cpp): the off hand where a magazine or shell is taken at the chest (the ammo icon grows)
 bool VrAmmoZone(const xr::Hand& h, const float* head) { return NearChest(h, head); }
 
@@ -752,6 +764,11 @@ float VrMagHold() {
 float VrRodTilt() { return kRodTilt; }
 bool VrMagUpright() { return UprightMag(); }
 bool VrGunEmpty() { return g_empty.load(std::memory_order_relaxed); }
+// the rounds in the magazine in the off hand (a fresh one's full, one pulled out what it had) and in the last one to
+// leave the gun (ejected or knocked out): its rounds drawn only if it has some (user 2026-12-08, the AK)
+std::atomic<int> g_hand_mag_rounds{0}, g_drop_rounds{0};
+int VrHandMagRounds() { return g_hand_mag_rounds.load(std::memory_order_relaxed); }
+int VrDropRounds() { return g_drop_rounds.load(std::memory_order_relaxed); }
 bool VrTakeSeatPin() { return g_seat_pin.exchange(false); }
 
 // any thread: where the held gun's magazine is (VrPoseGun), and its bone (-1: not ours to move)
@@ -1030,6 +1047,200 @@ void DevReloadScript(const std::string& code, int state, float yaw, float pitch,
              int(g_near_rack.load()));
         if (VrLeftOnGun()) TestEvent("dev_reload_fore");
     }
+}
+
+// the M249 by hand (user 2026-12-09: every step on the game's own reload animation, a grip point each): after the box,
+// the top cover lifted open by its back, the belt's rounds lifted from the box onto the feed tray, the cover pushed
+// shut, the handle racked. The cover and the belt follow the off hand along the poses the disc's reload gives them
+// (animgrips.py m249_of: "HVY:cvup", "cvdn", "bt102".."bt111"; vr_gun.cpp M249Parts draws them and sends their grip
+// points back each draw: VrM249At), scrubbed by the hand, not played by time. A seated box's rounds, and those in the
+// gun when the cover opens, wait (pending) until the cover's shut on a laid belt and the handle's racked
+namespace {
+constexpr float kM249Reach = 0.05f;    // a grip point within this of the off hand's grip takes its part
+constexpr float kM249Open = 0.15f;     // the cover's open (its rounds off the tray) past this much of its swing
+constexpr float kM249Falls = 0.35f;    // let go of under this it falls shut, over it it swings open the rest
+constexpr float kM249BeltGain = 2.0f;  // the hand goes this much further than the belt (its 4 cm lift a hand's 8)
+std::atomic<float> g_m249_cover{0};     // the cover: 0 shut .. 1 open (its place along its poses)
+std::atomic<bool> g_m249_down{false};   // on its shutting poses (else its opening ones)
+std::atomic<float> g_m249_belt{1};      // the belt: 0 in the box .. 1 laid on the tray
+std::atomic<int> g_m249_held{0};        // the off hand on 1 the cover, 2 the belt, 0 neither
+struct M249Line {
+    int n = 0;
+    float p[24][3];
+};
+M249Line g_m249_line[3];  // grip points along the cover's opening and shutting poses and the belt's (C; g_lock)
+bool IsM249(const std::string& c) { return c == "HVY" || c == "HV5"; }
+// a line's point at u (0 its first .. 1 its last)
+void LineAt(const M249Line& l, float u, float* o) {
+    const float x = std::clamp(u, 0.0f, 1.0f) * float(l.n - 1);
+    const int i = std::min(int(x), l.n - 2);
+    const float f = x - float(i);
+    for (int k = 0; k < 3; k++) o[k] = l.p[i][k] + (l.p[i + 1][k] - l.p[i][k]) * f;
+}
+// the u of its point nearest q
+float LineNearest(const M249Line& l, const float* q) {
+    float best = 1e9f, u = 0;
+    for (int i = 0; i + 1 < l.n; i++) {
+        float a[3], v[3], aa = 0, av = 0, d2 = 0;
+        for (int k = 0; k < 3; k++) a[k] = l.p[i + 1][k] - l.p[i][k], v[k] = q[k] - l.p[i][k];
+        for (int k = 0; k < 3; k++) aa += a[k] * a[k], av += a[k] * v[k];
+        const float t = aa > 1e-10f ? std::clamp(av / aa, 0.0f, 1.0f) : 0.0f;
+        for (int k = 0; k < 3; k++) d2 += (v[k] - a[k] * t) * (v[k] - a[k] * t);
+        if (d2 < best) best = d2, u = (float(i) + t) / float(l.n - 1);
+    }
+    return u;
+}
+float Dist3(const float* a, const float* b) {
+    return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+}
+// game thread, each tick of a gun reloaded by hand (hc: the off hand's grip in C): the M249's cover and belt. true:
+// it took the off hand's grip (nothing else may); near: the hand at one of its grip points
+bool M249Work(const std::string& code, int state, const float* hc, bool grip, bool grip_edge, uint16_t& clip,
+              bool& near) {
+    static std::string was;
+    static float cover = 0, belt = 1, u_from = 0, from[3] = {};
+    static float cover_to = 0, belt_to = 1;  // where a part let go of goes
+    static bool down = false, open = false;
+    static int held = 0;
+    static std::map<std::string, std::array<float, 2>> keep;  // each M249's cover and belt while put away
+    static auto last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
+    last = now;
+    near = false;
+    if (code != was) {
+        if (IsM249(was)) keep[was] = {cover, belt};
+        was = code;
+        auto k = keep.find(code);
+        cover = cover_to = k != keep.end() ? k->second[0] : 0.0f;
+        belt = belt_to = k != keep.end() ? k->second[1] : 1.0f;
+        open = cover > kM249Open, down = cover >= 0.5f, held = 0;
+    }
+    {
+        // a level's start: shut on a laid belt (its slides' waits are dropped then too: VrReloadTick)
+        static double level_t = -1;
+        const double t = weapons::LevelSeconds();
+        if (t >= 0 && (level_t < 0 || t < level_t)) {
+            keep.clear();
+            cover = cover_to = 0, belt = belt_to = 1, open = down = false, held = 0;
+        }
+        level_t = t;
+    }
+    if (!IsM249(code)) {
+        g_m249_held = 0;
+        return false;
+    }
+    M249Line up, dn, bt;
+    {
+        std::lock_guard lock(g_lock);
+        up = g_m249_line[0], dn = g_m249_line[1], bt = g_m249_line[2];
+    }
+    // the box out of the gun: its belt went with it; a fresh one seated has its belt in it. (None of the disc's poses
+    // drawn yet, or none on it: an older grips file. The belt then never leaves the tray, the box's rounds wait for
+    // the rack alone)
+    const bool poses = up.n >= 2 && dn.n >= 2 && bt.n >= 2;
+    if (state != 0 && poses) {
+        belt = belt_to = 0;
+        if (held == 2) held = 0;
+    }
+    const M249Line& cl = down ? dn : up;
+    float pc[3], pb[3], dc = 1, db = 1;
+    const bool cover_ok = cl.n >= 2 && (state == 0 || state == 1);
+    const bool belt_ok = bt.n >= 2 && state == 0 && open && cover > 0.9f && belt < 1;
+    if (cover_ok) LineAt(cl, cover, pc), dc = Dist3(hc, pc);
+    if (belt_ok) LineAt(bt, belt, pb), db = Dist3(hc, pb);
+    near = (cover_ok && dc < kM249Reach) || (belt_ok && db < kM249Reach);
+    {
+        static bool near_was = false;
+        if (near && !near_was && !held) xr::Pulse(0, 0.12f, 0.015f);  // fingers finding it (user: touch)
+        near_was = near;
+    }
+    bool took = false;
+    if (!held && grip_edge && near) {
+        // the belt over the cover when both are in reach (it lies under the open cover's back)
+        held = belt_ok && db < kM249Reach && (!cover_ok || db <= dc + 0.01f) ? 2 : 1;
+        // (the cover on the poses it's on mid-swing; at either end the ones for where it goes)
+        if (held == 1 && (cover < 0.02f || cover > 0.98f)) down = cover >= 0.5f;
+        u_from = held == 1 ? cover : belt;
+        std::memcpy(from, hc, 12);
+        took = true;
+        xr::Pulse(0, 0.4f, 0.03f);
+        LOGR("vr reload: %s %s taken (cover %.2f, belt %.2f)", code.c_str(), held == 1 ? "top cover" : "belt", cover, belt);
+    }
+    if (held && !grip) {
+        // let go: the cover falls shut low or swings open the rest; a belt not laid falls back into the box
+        if (held == 1) cover_to = cover < kM249Falls ? 0.0f : 1.0f;
+        if (held == 2) belt_to = belt >= 1 ? 1.0f : 0.0f;
+        held = 0;
+    } else if (held) {
+        const M249Line& l = held == 1 ? (down ? dn : up) : bt;
+        const float gain = held == 2 ? 1 / kM249BeltGain : 1.0f;
+        float q[3];
+        LineAt(l, u_from, q);
+        for (int i = 0; i < 3; i++) q[i] += (hc[i] - from[i]) * gain;
+        const float u = LineNearest(l, q);
+        if (held == 1) cover = cover_to = u;
+        else if (belt < 1) belt = belt_to = u;
+    }
+    if (!held) {
+        // a part let go of eases where it goes
+        const float k = std::min(dt * 12, 1.0f);
+        cover += (cover_to - cover) * k, belt += (belt_to - belt) * k;
+        if (std::fabs(cover - cover_to) < 0.01f) cover = cover_to;
+        if (std::fabs(belt - belt_to) < 0.01f) belt = belt_to;
+    }
+    if (!open && cover > kM249Open) {
+        // open: the rounds off the tray (none fire with it up), waiting for it to shut and the handle
+        open = true;
+        g_pending = uint16_t(g_pending + clip);
+        clip = 0;
+        PlayNamedSound(code, "HvMgnULd1");  // (the game's at the reload's cover up, its trigger at frame 43)
+        xr::Pulse(0, 0.35f, 0.03f);
+        TestEvent("m249_cover_open");
+        LOGR("vr reload: %s top cover open, %u waiting", code.c_str(), g_pending);
+    }
+    if (open && belt < 1 && belt >= 0.97f && held == 2) {
+        belt = belt_to = 1;
+        PlayNamedSound(code, "HvMgnLd0", 4428);  // (the box's load sound past its first 0.4 s: the reload's belt)
+        xr::Pulse(0, 0.5f, 0.04f);
+        xr::Pulse(1, 0.3f, 0.03f);
+        TestEvent("m249_belt_laid");
+        LOGR("vr reload: %s belt laid on the tray", code.c_str());
+    }
+    if (open && cover < 0.02f) {
+        cover = cover_to = 0;
+        open = false;
+        PlayNamedSound(code, "HvMgnULd1");  // (and at its cover down, frame 121)
+        xr::Pulse(0, 0.5f, 0.04f);
+        xr::Pulse(1, 0.5f, 0.04f);
+        TestEvent("m249_cover_shut");
+        LOGR("vr reload: %s top cover shut, belt %s, %u waiting for the handle", code.c_str(),
+             belt >= 1 ? "laid" : "NOT laid", g_pending);
+    }
+    if (!open) down = false;
+    if (open && cover >= 0.98f && !held) down = true;
+    g_m249_cover = cover, g_m249_down = down, g_m249_belt = belt, g_m249_held = held;
+    return took;
+}
+// the rounds may go from the box into the gun: not an M249, or its cover shut on a laid belt
+bool M249Fed(const std::string& code) {
+    return !IsM249(code) || (g_m249_cover.load() < 0.01f && g_m249_belt.load() >= 1);
+}
+}  // namespace
+// render thread (vr_gun.cpp M249Parts): the cover's place and which poses, the belt's, the part in the off hand
+float VrM249Cover(bool& down) {
+    down = g_m249_down.load(std::memory_order_relaxed);
+    return g_m249_cover.load(std::memory_order_relaxed);
+}
+float VrM249Belt() { return g_m249_belt.load(std::memory_order_relaxed); }
+int VrM249Held() { return g_m249_held.load(std::memory_order_relaxed); }
+// render thread: the grip points along the cover's opening (0) and shutting (1) poses and the belt's (2), in C
+void VrM249At(int which, const float* pts, int n) {
+    if (which < 0 || which > 2) return;
+    std::lock_guard lock(g_lock);
+    M249Line& l = g_m249_line[which];
+    l.n = std::clamp(n, 0, 24);
+    std::memcpy(l.p, pts, size_t(l.n) * 12);
 }
 
 // the held shotgun's in its semi-auto (ours: it cycles itself, its case out at the shot); game thread
@@ -1342,6 +1553,10 @@ void VrReloadTick() {
                           game::VrSinceResumeMs() < kAfterPause.count())) {
         LOGR("vr reload: A as play came back from a pause, left to the game");
         a_edge = false;
+    } else if (a_edge && weapons::LevelSeconds() < 2.0) {
+        // (user 2026-12-09: mission 1's pistol still dropped its magazine as A cleared the level's start message)
+        LOGR("vr reload: A in the level's first 2 s (%.2f), left to the game", weapons::LevelSeconds());
+        a_edge = false;
     }
     bool latch_edge = g_parts.revolver && a_edge;  // the revolver's A is its latch, not an eject
     if (g_parts.revolver) a_edge = false;
@@ -1415,6 +1630,10 @@ void VrReloadTick() {
         if (near_mag && !mag_was) xr::Pulse(0, 0.12f, 0.015f);
         rack_was = near_rack, mag_was = near_mag;
     }
+    // the M249's top cover and belt: a grip it takes is theirs alone
+    bool m249_near = false;
+    if (M249Work(code, state, hc, grip, grip_edge && !g_racking && !VrLeftOnGun(), clip, m249_near))
+        grip_edge = grab_edge = false;
     if (!g_racking && near_rack && grip_edge) {
         g_racking = true;
         g_rack_from = along;
@@ -1498,7 +1717,7 @@ void VrReloadTick() {
     else SetTip("");
     if (chest && !chest_was) xr::Pulse(0, 0.2f, 0.025f);
     chest_was = chest;
-    g_near_rack = near_rack || g_racking || near_mag || chest;
+    g_near_rack = near_rack || g_racking || near_mag || chest || m249_near || g_m249_held.load() != 0;
     // dev_magfresh: 8 s into this gun a fresh magazine is in the off hand, the old one still in (to see both)
     if (!fresh_done && state == 0 && std::filesystem::exists(app::ExeDir() / "dev_magfresh") &&
         std::chrono::duration<float>(std::chrono::steady_clock::now() - since).count() > 8)
@@ -1708,6 +1927,7 @@ void VrReloadTick() {
         samples = 24, next = 0;
         // eject: the rounds left go back to the reserve (none lost with the magazine, nor any waiting for a rack in
         // it), the clip is empty
+        g_drop_rounds = int(clip + g_pending);
         reserve = uint16_t(std::min<uint32_t>(reserve + clip + g_pending, 0xFFFF));
         clip = 0, g_pending = 0;
         state = 1;
@@ -1725,6 +1945,7 @@ void VrReloadTick() {
         // a fresh one from the chest: into an empty well, or to knock the old one out with (a shell: into the hand).
         // The knock (a tactical reload) is the AK's alone (user 2026-11-29): the rest drop the old one first
         state = state == 1 || g_parts.shells || g_parts.revolver ? 2 : 3;
+        g_hand_mag_rounds = int(std::min<uint32_t>(a.size, reserve));  // (a fresh one: full, or what the reserve has)
         xr::Pulse(0, 0.5f, 0.04f);
         if (g_parts.launcher) TestEvent(g_parts.take == kTakeShoulder ? "rocket_taken" : "grenade_taken:" + code);
         else if (g_parts.shells) TestEvent("shell_taken");
@@ -1749,6 +1970,7 @@ void VrReloadTick() {
                 for (int i = 0; i < 3; i++) g_throw[i] = v[i] * 1.2f;
         }
         if (d2 < kKnockReach * kKnockReach && speed > kKnockSpeed) {
+            g_drop_rounds = int(clip + g_pending);
             reserve = uint16_t(std::min<uint32_t>(reserve + clip + g_pending, 0xFFFF));
             clip = 0, g_pending = 0;
             state = 2;
@@ -1763,6 +1985,7 @@ void VrReloadTick() {
         // the off hand's grip at the magazine in the gun (its body, not the gun round it): out it comes into the
         // hand (its rounds back to the reserve, as an eject)
         if (near_mag) {
+            g_hand_mag_rounds = int(clip + g_pending);  // (the hand has it, with what it had)
             reserve = uint16_t(std::min<uint32_t>(reserve + clip + g_pending, 0xFFFF));
             clip = 0, g_pending = 0;
             state = 2;
@@ -1876,7 +2099,8 @@ void VrReloadTick() {
         } else if (home) {
             uint32_t n = std::min<uint32_t>(a.size, reserve);
             // a locked slide (or a fired bolt's empty chamber): the rounds wait in the magazine until it's racked
-            if (g_locked || g_spent) g_pending = uint16_t(n);
+            // (the M249's box: its belt to lay, the cover to shut, then the rack: M249Work)
+            if (g_locked || g_spent || IsM249(code)) g_pending = uint16_t(n);
             else clip = uint16_t(n);
             reserve = uint16_t(reserve - n);
             state = 0;
@@ -2011,7 +2235,11 @@ void VrReloadTick() {
                 if (pull > 0.7f || g_locked) {
                     // forward it goes, a round chambered: from a magazine seated on the locked slide, or, a round
                     // already in the chamber, that one thrown out (one fewer, as a real gun)
-                    if (g_pending) {
+                    // (the M249's wait on its cover open or its belt not laid: the handle works, nothing feeds)
+                    if (g_pending && !M249Fed(code)) {
+                        LOGR("vr reload: %s racked with its cover open or the belt not laid: %u still waiting",
+                             code.c_str(), g_pending);
+                    } else if (g_pending) {
                         clip = g_pending, g_pending = 0;
                     } else if (!g_locked && clip > 0) {
                         clip--;
@@ -2172,6 +2400,22 @@ uint32_t VrHideReserve2(uint32_t ctrl) {
     if (dev_off) return 0;
     Ammo a;
     return ReadAmmo(a, true) ? a.reserve : 0;
+}
+// the weapon's own ammo kind's reserve word (the controller's data +0xEC, its +0x64), when it isn't the ammo record's:
+// FUN_001BB340's reload start (0x1BB35E) reads that one, 0x1EF4D7 the record's. With the silver guns (Black Ops'
+// unlimited ammo, world +0x5CB1) the record's kind is the silver ammo's (0x1DEE54), so the two differ and the game's
+// reload ran past the hidden one (user 2026-12-08, a Black Ops mission); 0 none
+uint32_t VrHideReserve3(uint32_t ctrl) {
+    if (!g_manual.load(std::memory_order_relaxed) || !R32(kWorld) || !ctrl) return 0;
+    if (R32(ctrl + kCtrlOwner) != Player() || ctrl != g_ctrl.load(std::memory_order_relaxed)) return 0;
+    uint32_t data = R32(ctrl + 0xEC), pool = R32(ctrl + kCtrlReserves);
+    if (!data || !pool) return 0;
+    Ammo a;
+    uint32_t at = pool + R32(data + kKindSlot) * 2;
+    if (ReadAmmo(a) && at == a.reserve) return 0;
+    static bool told = false;
+    if (!told) told = true, LOGR("vr reload: the gun's own reserve word hidden too (%08X, the record's %08X)", at, a.reserve);
+    return at;
 }
 // the weapon state machine's wrapper (hooks.cpp): the reserve word to show the game as empty while it runs, the
 // player's gun in hand being reloaded by hand; 0 for any other

@@ -17,6 +17,8 @@ namespace xr {
 bool Init();
 bool Active();
 float DisplayHz();  // the headset's frame rate (72 before the first frame)
+float TakeWaitShare();  // the headset's wait over its frame period, on average since the last call
+void SetEyesDrawn(int mask);  // render thread, before EndFrame: 1 left, 2 right, 3 both
 
 // Vulkan made through the runtime (XR_KHR_vulkan_enable2): it adds the extensions it needs and picks the GPU
 bool CreateVkInstance(const VkInstanceCreateInfo& ci, VkInstance& out);

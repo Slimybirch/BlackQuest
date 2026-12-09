@@ -3535,3 +3535,227 @@ the gun hand 0.06.
 - Dynamic resolution in vr (user: at 40% it looked terrible): floor 80% of RENDER RESOLUTION rounded up to 5 (67 ->
   55), a 5% step a second down; the row renamed DYNAMIC RESOLUTION: ON (NOW N%) / OFF.
 - Icons: the disc behind them alpha 70 -> 40; the ammo icon 9.5 cm ahead of the head (was 12: an inch nearer).
+
+### 2026-12-08: the eyes in turns (TODO 38, 48), from Black-VR
+- Black-VR (Bassquake, MIT, forked from black-android): its xr.cpp draws one eye a frame (g_eye ^= 1 at each frame's
+  views), each eye's picture shown from the views it was drawn with, the headset's reprojection between; also its
+  dynamic resolution on by default (min 70%, target the refresh) and GPU timestamps in the log. Our double replay
+  draws every batch twice a frame.
+- Ours (EYES DRAWN, vr_alt_eyes: 0 BOTH EVERY FRAME, 1 IN TURNS WHEN HEAVY default, 2 ALWAYS IN TURNS):
+  render_thread.cpp Run: at a frame's first batch stereo::AltEye() picks the eye (-1 both; kept to its present); its
+  batches run once as the flat game's (kMono: the left state, read-backs, the present) into that eye's targets
+  (BeginEye swaps them, so each eye keeps its own). vulkan.cpp Present draws and submits that eye's swapchain alone
+  (alt_frame_), xr::SetEyesDrawn tells EndFrame, whose projection views keep each eye's last drawn views
+  (g_shown_views) for the eye not drawn; then the next frame's eye flips. Back to both: states_[1] = states_[0].
+  Not with a scope up (its third replay follows the right eye's).
+- The switch (dynamic_resolution.cpp, each second's measure): on when a second falls under 92% of the rate with the
+  resolution at its floor (not within 4 s of leaving); off once the headset waited over 55% of each frame for 3 s in a
+  row (xr::TakeWaitShare: twice the work then fits). Log "dynres: the eyes in turns / both every frame (..)".
+  Built, installed, not run.
+
+### 2026-12-08: the AK's rounds like the user's photo; none over a held magazine
+- Held (the off hand's pass, VrHandMag) the rounds' bone 87 had the magazine's pose, unsunk: they stood 1.4-2.6 cm
+  over its lips. Now SetMag's sink (RoundsSink 0.071) there too, and in a dropped AK magazine (VrDropBones).
+- Ours (vr_gun.cpp MakeAkRounds): the photo (a 7.62x39 round, 534x374, white ground) read in the scratchpad's
+  unwrap.py: its axis by the silhouette's principal axis (-9.7 deg), 529 px long, 5.11 x its widest diameter; the
+  outline's half width at 29 stations, rim's back to tip (kAkRoundProfile; the extractor groove put in at 4.5-6.2%),
+  and the picture unwrapped round that axis (each texel: the photo at the axis point plus the half width x 0.92 x
+  cos of its angle) into app/src/main/assets/vr/ak_round.png, 64 x 256 (BGRA in vulkan.cpp own texture 3).
+  Fitted to the game's rounds' box (MeasureMag on 87 in the gun's draw, once; logged "the AK's rounds ours: N
+  across, L mm long, D mm round"), two side by side if the box is over 1.5 diameters wide, tip forward, on bone 123
+  taking 87's pose (AkRoundBones, after VrPoseGun); 87 collapsed. The AK's extra mesh (StockOf) with own texture 3
+  (VrExtraOwn). Built, installed, not run.
+
+### 2026-12-08: the eyes in turns flashed the right eye
+- The run of 15:14: in turns from 45.8 s ("60 fps of 72, waited 0%, 55%"), then "the theater screen placed ahead of
+  the head" every 28 ms: every other frame (the right eye's) had no world counted (vulkan.cpp counted world draws on
+  the left eye's pass alone, frame_world_ at eye_ == 0) and went to the theater screen. Counted on the one eye's pass
+  too now (alt_frame_). In turns, 358-360 frames in 5 s at 55% (it held 72); it never went back to both (the wait
+  40% of a frame, under the 55% that asks for). Rebuilt, installed, not run.
+- User's video (later): out of the gun the new rounds deep in the magazine, and changing look as it went in (the hand's
+  pass drew the game's own, sunk 7.1 cm). Now kAkRoundsSink 0.012 (right on the lips) wherever it's out (SetMag,
+  drops), and ours on the held magazine too (AkRoundBones in VrHandMag; VrStockShell true for the AK, so the hand pass
+  draws the extra mesh). A dropped magazine still shows the game's rounds (its copy is the game's triangles).
+
+### 2026-12-08: screen shake, the AK's rounds lower and darker, dropped magazines with them
+- Screen shake (user: odd with the eyes in turns; 10-13% less; an option to turn it off). The player's own view never
+  shook (dev_camlog, 2026-11-27); the shake is in the render camera. Now hooks.cpp passes the player's camera rows
+  (+0xD0: left, up, at, the eye) in transform slot 5 as the world's lists begin (d3d::VrViewUsed), and vulkan.cpp
+  ShakeCorrection takes C = Vg^-1 Vp (the render view, slot 2, against the player's, as it is or x mirrored: the nearer)
+  and puts it, blended from identity by 12% (or all, SCREEN SHAKE OFF), into the eye matrix of every world draw (not
+  the gun's). A gap over 20 deg or 1.5 m is a scripted camera: left. A shake seen (over 0.09 deg or 4 mm) keeps the
+  eyes both for 0.7 s (stereo::AltEye), so in turns both eyes shake alike. Log "vr shake: the game's camera off the
+  player's by N deg, M m" (first 40, twice a second at most). COMFORT > SCREEN SHAKE: ON (A LITTLE LESS) / OFF
+  (vr_screen_shake). Not run: whether the render view and the player's agree when nothing shakes is the log's to tell.
+- AK rounds: kAkRoundsSink 0.025 (half an inch lower, into the magazine's top); the bullet a darker copper (the
+  texture's rows from the brass's end, found by green over blue under 1.24 at row 172 of 256, recoloured by
+  brightness: 0.78 / 0.46 / 0.32). Dropped AK magazines draw ours (VrDropAkRounds in the drop pass, bone 123 set by
+  VrDropBones, the game's 87 collapsed there).
+
+## 2026-12-08: empty AK magazines, explosions in both eyes
+
+- Rounds per magazine (vr_reload.cpp): g_drop_rounds = clip + pending at an eject or a knock-out (before zeroing),
+  g_hand_mag_rounds = min(size, reserve) for a fresh one from the chest, clip + pending for one pulled out by hand.
+  vr_gun.cpp: Drop::rounds from the one that applies at StartDrop; 0 collapses 87 and our 123 (AkRoundsGone) in the
+  hand pass, the seating pose and the drop, and VrDropAkRounds skips it. In the gun, VrGunEmpty already collapsed 87.
+- Explosions (vulkan.cpp): effect draws (outside the lists, through their projection) counted per frame on the eye
+  drawn; over max(40, 1.8 x their running average + 12) is a burst: gpu::g_burst_ms, and stereo::AltEye draws both
+  eyes for 1.5 s after (the shake hold lengthened to 1.5 s too). Logged `stereo: effect burst N draws`. Thresholds
+  are a guess: check the log's numbers against a grenade.
+- The M67 (vr_gun.cpp): drawn at kM67Scale 1.3 (held and in the world, one mesh); its texture's alpha is the guns'
+  shine (255 everywhere read as chrome): body 18, fuze 120, spoon and ring 190. Held 2.5 cm to the controller's
+  left (kM67Palm), into the palm.
+- M67 again: kM67Scale 1.2; its printing laid right to left in u (it read mirrored); the gun hand's curl on it 0.35-0.5
+  (0.55-0.65 closed through the bigger ball).
+- The AK's gun hand (GripDonor, vr_gun.cpp): its game pose's fingers splayed. The M16's (else G36's) right finger
+  bones' turns from the hand bone (18) recorded while held, saved to files/vr_grip_right.bin, and laid on the AK's at
+  its own joints before CurlFingers (held: closed = that pose). One skeleton in every gun (kRig), so the turns carry.
+
+## 2026-12-08: silver guns' reload, the game's rack grip
+
+- Black Ops' silver guns (world +0x5CB1, unlimited ammo): 0x1DEE54 gives their ammo record the silver kind
+  (3E9D8000:5446129C) while the weapon's own data (+0xEC) keeps its kind. Of the two reload starts, 0x1EF4D7 reads the
+  reserve at [+0xFC] + [[+0xF4]+8]+0x64 (ours hidden), FUN_001BB340 at 0x1BB35E reads it at [[+0xEC]+0x64]: not
+  hidden with the silver ones. VrHideReserve3 hides that word too; and a reload state (4, or 5 from FUN_001BB340) the
+  game reaches on the player's hand-reloaded gun anyway is set back at once and logged. Not seen in a log (the user's
+  Black Ops run had rotated out): the cause is read from the code.
+- The game's rack grip (vr_gun.cpp, RackGrip): the gun draw notes its raw rack part and root (NoteRackRaw) and the
+  part as drawn; the arms draw, raw, takes the left hand (hand..finger_hi, every 3rd) relative to the part whenever
+  the game's animation has the part 1.2 cm or more off the root and still (under 6 mm a frame), its palm the nearest
+  yet (under 9 cm). Saved to files/vr_rackgrips.bin, silver codes sharing their twins'. While VrRackHeld (not the
+  shotguns) and free: those bones laid on the drawn part, left_delta identity (the hand rides the part).
+- Grips learned from the game's own reloads (2026-12-08, the user's go-ahead to drive the headset): LearnGrips
+  (vr_gun.cpp) pairs the gun draw's raw parts (NoteGunRaw: root, rack part, magazine from kParts via VrPartsOf, the
+  magnum's hammer 114) with the arms draw's raw left hand (NoteArmsRaw) when both are of one frame (within 3 ms):
+  ":rack" (part 1.2 cm+ off the root, palm under 9 cm), ":mag" (2 cm+ off, under 12 cm), the nearest kept;
+  ":hammer" the magnum's largest turn from root 111. files/vr_grips.bin (16-byte key, RackGrip). LayGrip lays the
+  left hand on the drawn part (g_drawn_rack from the gun draw, g_drawn_mag from VrHandMag and the seating pose) while
+  VrRackHeld / VrMagInHand, free, not shells or launchers; HammerCocked holds 114 at the learned turn.
+- The run: dev_autostart, dev_fakehands, dev_autofire, dev_dumpreload (dev_give now holds each gun 20 s with it),
+  dev_give_ AK1 PST GK1 ASR M16 BNS MP1 P90 SMG SM3 SNR HVY MGN (the silver twins share). Learned, palm to part:
+  AK1 mag 4.3 rack 4.3; ASR 3.4 / 2.2; BNS and M16 4.7-5.1 / 5.5; GK1 6.6 / 4.4; HVY 7.8 / 7.4; MP1 5.6 / 8.6;
+  P90 3.8 / 6.1; PST 3.5 / 2.9; SM3 8.7 / 6.6; SMG mag 5.2 (no rack in its reload); SNR 6.1 / 5.3; MGN loader 6.9,
+  hammer 43 deg. A copy in out/pc/vr_grips.bin (gitignored: derived from the game, never in git). The markers are
+  removed; vr_grip_right.bin (the AK's trigger hand, from the G36 in the run) went with them: held again from an
+  M16 or G36.
+- Other players: the magazine grips need the game's reloads, which play only with the hold-off off; a learn run (or
+  an option for one) is needed before a release can carry this.
+
+## 2026-12-08: the guns' animations on the disc (for learning grips without running the game)
+
+- Each gun's clips are in its own `.db` (/levels/level_NN/fpguns/bg1_<gun>.db). bg1_ak1.db (level_01, 792567 bytes):
+  a section at 0x87F80 (first word 0x21980, its size; offsets below from it). +0x40: 17 clip records' offsets
+  (0xF0, 0x160, ...); +0x90: the leaves' data blocks (0xC50 .. 0x20DB0); names at the records (FP_AK_S_001, 050,
+  100-105, 110-113, 125, 173, 190, 300, 501). A record is the runtime's node tree (SkipInspection): 0x102 a sequence
+  (+4 -1.0f, children's offsets from +0x10), 0x01xx0016 a leaf (+4 -1.0f, +8 its record: the data block's offset,
+  then 0, its length in frames as a float, 2.0f: FP_AK_S_103 40, _102 96, _001 61).
+- The data blocks are packed, not floats: a header (0x3509A708, 7, ..., a further offset), then a stream of tags
+  (0x7F00xxyy words) and byte deltas with a few raw floats between. The decoder wasn't found yet: 0x9D2FC and
+  0xE6432 (the first two `cmp al, 0x7F` sites) are text routines. Next: the leaf evaluator reached from the
+  controller's update (FUN_0017B130 calls 0x91E00 / 0x92B60 / 0x91E70, the animation library at 0x9xxxx).
+
+## 2026-12-09: the animations decoded from the disc (grips with no game run)
+
+User: option 1, a silent step after the compile, with a clean way back. Revert: `out/revert/pre-animdecode.patch` is
+the tree before (gitignored); the work itself is three pieces: `ondevice/game/java/.../GripExtractor.java` (new),
+its call after the link in `GameBuilder.work()`, and `LoadDiscGrips` + the disc lookup in `FindGrip` (vr_gun.cpp).
+`tools/animgrips.py` is the same in Python (the reference; `--check <learned.bin>` compares).
+- **Clips** (each gun's .db, /levels/*/fpguns/bg1_<gun>.db): a section whose base is the first clip name less the
+  u32 0x10 before it; +0 its size, +0x24 clip count, +0x28 their records' offsets, +0x2C data-block count, +0x30
+  their offsets. A record: +0 name offset, +4 root node. Nodes: low byte 2 (or 8) a sequence (children from +0x10,
+  count in byte 1), 0x16 a leaf (+8 its params: 0, length in 60 Hz frames, rate 2.0; +0x10 its data block). A data
+  block: +0 a hash, +8 loop, +0x14 frames (30 Hz: the leaf's length / rate + 1), +0x1C kind (4 streamed, 3 baked),
+  the stream from +0x30 to the next block (padded with '_', or not at all).
+- **Stream** (FUN_000959A0, sizes FUN_00095850): per track a rotation record then a position record. A record: byte
+  kind, u16 count (frames it covers), byte flags (0x7F). Kinds: 0 a float per frame; 1 segments (count children, each
+  over its own count, sharing ends); 2-5 vec3 polynomials of degree 0-3 in the frame (highest first, Horner: 0x95750
+  is a + b t); 6 a vec3 per frame; 7/8 base and scale vec3 then a u8/u16 triple per frame; 9 zero; 10-13 quaternion
+  polynomials (0x957F0: four 24-bit floats in 12 bytes, each a float's top three bytes); 14 a quaternion per frame;
+  15/16 base and scale quaternions then u8/u16 quads; 17 the identity. Between frames: lerp (vec3), the game's
+  0x92C60 (quaternions; nlerp here); frame fraction under 0.01 snaps.
+- **Skeleton** (in the .db): its block at the first name less the names table's first entry; +0x5C the bone count,
+  +0x70 the inverse bind matrices (row-vector 4x4, their last column stored 0 not 1: set to 1, or every product
+  drops a translation - the bug that cost the first runs), the names (24 bytes each) at +0xC20. Palette row = 3 x
+  the name's place (the game's c rows). The +0xB70 table did not read as parents.
+- **Tracks** are the bones level by level (breadth first), each parent's children together in its track's order;
+  bones without a track drop out (the AK's Clip, Finger3_Tip_rt: the game leaves them zero). Within a parent the order
+  isn't the names' (the wrist before the twist, the right fingers before the gun's root): each track is matched to the
+  child whose bind offset from the parent equals its stored position (exact for every rigid bone; the moving ones,
+  shoulders and the gun's root, by elimination). Parents from the names (arms, finger chains, the gun's parts under
+  its *_Root, that under Wrist_rt). Checked on the AK and pistol against reload.bin (the game's own palettes,
+  dev_dumpreload): every bone's local transform matches the game's within 0.3-3 degrees (blends between clips).
+- **Grips** chosen per clip frame: a magazine 2 cm+ off the root (palm within 12 cm), a slide 1.2 cm+ (9 cm), held =
+  the palm on the part steady within 6 mm and 6 degrees frame to frame; the longest run's middle. Against the grips
+  learned on the headset (2026-12-08), where both took the same moment: the AK magazine 0.2 cm / 0 deg, the Uzi's
+  and WA2000's 0.1 cm / 1 deg, the Glock's and MP5's slides under 1 cm. 22 grips (11 guns x magazine + slide); the
+  M249 finds no steady hold and the magnum's streams (47 tracks on 44 bones: its loader and rounds) don't map: both
+  keep the learned ones. Java and Python outputs are byte-identical; the Java step takes 0.3 s on the PC.
+- Found on the way: GunRoot() is 75 for every gun but four, which on the pistols is a right finger, not their
+  root (108): the headset learning's "moved off the root" was against that finger for them.
+
+### 2026-12-09 later: magnum double action, no draw animation
+- Magnum (user: double action, quick shots): vr_body.cpp MagnumTrigger, after VrControls in play: the right
+  trigger's pull (from 8%) draws the hammer back, at 90% the game gets its press (255, held) and the hammer is down;
+  under 45% it's ready again. The game sees 0 until the break. vr_gun.cpp HammerCocked poses bone 114 between its
+  rest (the game's own, taken when under 1 deg from root 111) and the learned cocked turn ("MGN:hammer") by that
+  amount (axis and angle of rest⁻¹·cocked, a part of it). Test event magnum_double_action.
+- The draw on pickup or switch (user: its cocking kept the off hand from gripping at once): black-pc's notes (facts)
+  name FP_<gun>_S_102 the draw (173 when empty; the pistol's 67 frames); our logs agree (FP_gk1_S_103 put away,
+  FP_AK_S_001 then FP_AK_S_102 16 ms later at a switch). hooks.cpp SkipInspection now runs any player's _S_102 or
+  _S_173 to its end as it starts, as the M203's fire clip ("weapons: FP_.._S_102 run to its end").
+- Mission 1's start (user: A clearing the start message still dropped the pistol's magazine): VrLogicTick counts
+  the logic's first tick as a resume too (g_logic_ms was 0, so the 600 ms after-pause window never opened), and
+  vr_reload.cpp leaves any A in the level's first 2 s (LevelSeconds) to the game ("A in the level's first 2 s").
+- Magnum speed loader (user: from the chest it showed one round or the last load's): VrHandMag set only bone 12
+  (kMagnum's bullets) on the held loader, rounds 15..27 collapsed to its middle. Now all six (12..27) ride it, as
+  many as VrHandMagRounds (min of six and the reserve). Going in (the revolver branch of the gun pose) the loader's
+  drawn place is noted (g_drawn_mag), so the off hand keeps the game's learned "MGN:mag" grip on it all the way in
+  (it let go before: that branch returned before the generic NoteDrawn). The path in is still ours, straight down
+  the chambers' line: the magnum's reload clip isn't decoded (its 47 tracks don't map to its 44 bones).
+
+### 2026-12-09: the M249's reload by hand on the game's animation
+User: a grip point for the box, the top cover, the belt laid, the cover shut and the rack, each from the game's own
+reload animation. Built, not run on the headset.
+- **Skeleton** (bg1_hvy.db, 42 bones): 90 Heavy_Root, 93 Heavy_Case (the top cover, its origin at the hinge,
+  mesh 0 0.110 0.173), 96 Heavy_Clip (the feed tray's part, a child of the case: its stored offset from it is the
+  bind's, held at a fixed 29 deg in every clip), 99 Heavy_Magazine (the box), 102/105/108/111 Heavy_Bullet1..4 (the
+  belt's rounds: children of the box, not the root; 4, not 10), 114 Heavy_Slide (the handle), left hand 15..60. With
+  the generic parents (all on the root) the five tracks after the tips (Bullet2, 1, 3, 4, Clip: 41 tracks in all)
+  went unmatched, which is why the box and rounds read as never held; with these parents all 41 match.
+- **Clips**: FP_HVY_S_101 (143 frames at 30 Hz) is the reload, FP_HVY_S_102 the draw (it racks). Phases of _S_101,
+  from the parts' motion: box down 15-20 (out 13 cm), hand away, cover up 42-54 (0 to 107 deg, the hand on its back
+  at mesh ~0.02 0.13 0.03), the new box up into the gun 73-76, the belt's rounds lifted from the box onto the tray
+  95-110 (4.4 cm up, the last at 85 deg on the way), cover down 117-122 (107 to 0), the hand back to the handguard
+  132-142. _S_102: the handle back 6.8 cm at frame 47, forward by 52. The clip's own sound triggers (a time table
+  before its strings at 0x10E60 of the section, 60 Hz times) agree: HvMgnULd0 at 15.5 (box out), HvMgnULd1 at 43
+  (cover up), HvMgnLd0 at 76 (box in), weapon "reload" at 110.5 (rounds given), HvMgnULd1 at 121.5 (cover down).
+- **Grips** (animgrips.py m249_of, GripExtractor.m249Of, byte-identical: sha256 7ff1fb4a..14ec20d3 both, the other
+  guns' 22 entries unchanged): "HVY:mag" _S_101 frame 17 (palm 7.8 cm, box 7.3 cm out), "HVY:rack" _S_102 frame 47
+  (7.4 cm): against the headset-learned ones 0.9 cm / 3 deg and 0.1 cm / 1 deg. "HVY:cover" frame 48, "HVY:coverdn"
+  frame 119 (their dist the frame), "HVY:belt" frame 103 on round 108 (the round the palm moves least on; its dist
+  that row). Poses for scrubbing, a frame's number in each bone slot: "HVY:cvup" frames 42..54 and "HVY:cvdn"
+  122..117 (the cover from the root, both shut to open), "HVY:bt102".."bt111" 95..110 (each round from the box).
+- **Runtime**: vr_reload.cpp M249Work (from VrReloadTick, before the rack's start; a grip it takes is its alone,
+  and near its points g_near_rack keeps the fore-grip off). The off hand's grip within 5 cm of the cover's grip point
+  (the game's palm on it, traced along the poses: vr_gun.cpp M249Parts sends them each gun draw, VrM249At) takes it;
+  the cover's place is the point on that line nearest where the hand has moved it (scrubbed, not timed). Past 15%
+  it's open: the rounds in the gun wait (g_pending), HvMgnULd1 plays (m249_cover_open). Let go under 35% it falls
+  shut, over it swings open. Open fully, the belt's point (under the cover) takes the hand; it follows at half the
+  hand's travel; at 97% it's laid (HvMgnLd0 past its first 0.4 s, m249_belt_laid); let go before, it drops back
+  into the box. Pushed down under 2%: shut (HvMgnULd1, m249_cover_shut). A seated box's rounds always wait
+  (g_pending), its belt in the box; the box out of the gun takes the belt with it. The rack feeds them only with the
+  cover shut on a laid belt (M249Fed; else "racked with its cover open or the belt not laid"). Each M249's cover and
+  belt are kept while put away, reset at a level's start (shut, laid).
+- vr_gun.cpp M249Parts (VrPoseGun, after the gun's own pose): the cover on "cvup" or "cvdn" at its place (the clip
+  96 carried by the same change), the rounds on "btNNN" from the box till laid (then the game's own, which has them
+  laid: its idle and fire clips keep them at the bind), and g_drawn_cover / g_drawn_belt for the arms' draw, where
+  M249Grip lays the game's "cover" / "coverdn" / "belt" grip on them (with rack_grip, as the rack's and box's).
+- Unverified (needs the headset): the grip points' reach (5 cm) and where they sit for the user's hand; the cover's
+  lerped poses between frames (12 deg apart at most); the belt's 2:1 travel; the sounds' choice (HvMgnULd1 twice as
+  the game's triggers have it, the belt on HvMgnLd0's tail). The headset's vr_grips_disc.bin from the last on-headset
+  build has none of the new keys (a PC-built APK doesn't run the step): without them the cover and belt stay the
+  game's, the belt counts as laid, and a seated box's rounds wait for the rack alone. The new file:
+  out/pc/vr_grips_disc.bin (gitignored), to go in the app's files folder, or the on-headset build's step again.
+- The M249's belt on a box in the hand (user 2026-12-09): VrHandMag puts its four rounds (102..111) on the held box
+  (99) at the disc's in-box poses ("HVY:bt102".. their first, frame 95), when the box has rounds (from the chest, or
+  pulled loaded from the gun). Not on a dropped box (a drop draws every row on one pose). Needs the disc grips.

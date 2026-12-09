@@ -33,6 +33,7 @@ namespace app {
 void SetMenuOpen(bool open);  // src/common/menu.cpp
 }
 
+namespace weapons { std::string HeldCode(); }  // weapons.cpp
 namespace game {
 bool HudShown();  // hud.cpp: the player's hud drew in the last quarter second (a hint's pause too)
 bool VrDevModePress();  // vr_reload.cpp: dev_modeflip's press of the fire-mode button now
@@ -44,6 +45,27 @@ std::atomic<int> g_mode_presses{0};  // the fire-mode button's presses (vr_reloa
 int VrModePresses() { return g_mode_presses.load(std::memory_order_relaxed); }
 std::atomic<bool> g_fire_held{false};  // the game's fire trigger as the pad last gave it (vr_reload.cpp: semi-auto)
 bool VrFireHeld() { return g_fire_held.load(std::memory_order_relaxed); }
+
+// the magnum's double action (user 2026-12-09): the trigger's pull draws the hammer back, a full pull drops it and
+// fires; let off part way, the next pull draws it again (quick shots). The game gets a press only at the break. The
+// hammer's place, 0 down .. 1 cocked, for the renderer (vr_gun.cpp HammerCocked)
+std::atomic<float> g_magnum_hammer{0};
+float VrMagnumHammer() { return g_magnum_hammer.load(std::memory_order_relaxed); }
+void MagnumTrigger(input::Pad& pad) {
+    static bool fired = false;
+    const std::string code = ::weapons::HeldCode();
+    if (code != "MGN" && code != "MG5") {
+        fired = false, g_magnum_hammer.store(0, std::memory_order_relaxed);
+        return;
+    }
+    constexpr float kBreak = 0.9f, kReset = 0.45f, kSlack = 0.08f;  // (the pull's first 8% moves nothing, as a real one)
+    const float t = pad.analog[7] / 255.0f;
+    if (fired && t < kReset) fired = false;
+    else if (!fired && t >= kBreak) fired = true, TestEvent("magnum_double_action");
+    pad.analog[7] = fired ? 255 : 0;
+    g_magnum_hammer.store(fired ? 0.0f : std::clamp((t - kSlack) / (kBreak - kSlack), 0.0f, 1.0f),
+                          std::memory_order_relaxed);
+}
 
 namespace {
 std::atomic<int64_t> g_shoulder_switch_ms{0};  // when the last weapon switch over the shoulder began (VrShoulderSwitching)
@@ -163,7 +185,8 @@ void VrNoBlur() {
 std::atomic<int64_t> g_resumed_ms{0};
 void VrLogicTick() {
     int64_t now = NowMs(), was = g_logic_ms.load(std::memory_order_relaxed);
-    if (was && now - was > 100) g_resumed_ms.store(now, std::memory_order_relaxed);
+    // (the first tick too: a level's start message, cleared with A, ran no logic before it either, user 2026-12-09)
+    if (!was || now - was > 100) g_resumed_ms.store(now, std::memory_order_relaxed);
     g_logic_ms.store(now, std::memory_order_relaxed);
 }
 int64_t VrSinceResumeMs() {  // since play came back from the last pause (a large number if none)
@@ -388,7 +411,7 @@ void VrPad(input::Pad& pad) {
         float v = g_vignette.load(std::memory_order_relaxed);
         g_vignette.store(v + (want - v) * (want > v ? 0.25f : 0.1f), std::memory_order_relaxed);
     }
-    if (NowMs() - g.play_ms < 250) VrControls(pad);
+    if (NowMs() - g.play_ms < 250) VrControls(pad), MagnumTrigger(pad);
     {
         bool held = pad.analog[7] > 64;
         static int flips = 0;

@@ -80,13 +80,13 @@
       each hand on its controller, two-bone IK for the elbows, the game's finger poses kept. Grabbing a gun snaps
       the gun hand to its grip and the off hand to the game's own fore-grip hold, wherever the controller is (the
       game's hand bones on the gun give both, so no per-weapon grip table or GRIP rows once this works)
-- [ ] later (user): the AK's ejection port and charging handle are modelled on its left (inside) side; real AKs
+- [x] (dropped, user 2026-12-09: the wrong-side ports are part of the game's charm, left as is) the AK's ejection port and charging handle are modelled on its left (inside) side; real AKs
       have them on the right. Possible: draw the AK mirrored across its barrel's vertical plane (a reflection in
       its K; flip the cull winding for that draw), and send its casings out of the right side. Check which other
       guns are modelled mirrored, and that the sights and markings still read right
 - [x] projectiles: RPG and grenade launcher from the gun (launchers by hand, Phase 5)
 - [x] the head-locked crosshair hidden (the barrel reticle)
-- [ ] aiming in (LT) in vr: zoom off, gun stays in the hand
+- [x] (dropped, user 2026-12-09: no zoom; ADS isn't feasible, the sights aren't functional) aiming in (LT) in vr
 - [x] (built 2026-12-04) arms: forearms trailing the hands: the ARMS option (FULL, SHORT, HANDS ONLY); melee: the game's swing not seen (arms held), its clip 4x fast
 - [ ] left-handed option
 - [x] two handed: aiming by the line between the hands (g_two_aim)
@@ -476,15 +476,18 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 
 ## From the user's test runs (2026-11-27: the in-game checklist's fails)
 - [ ] M249: lift its top cover by hand to reload (user): the off hand's grip on the cover's back, up to open, the
-      belt box out and in, down to shut
+      belt box out and in, down to shut. User 2026-12-09: every step on the game's own reload animation, a grip point
+      each: the box, the top cover, the rounds laid in, the cover shut, the charging handle racked (agent at work)
 - [ ] M249: its right side still isn't right (checklist fail: receiver wall, plates, slot, port cover, handguard
       against the left); the user may have shots of it
 - [ ] the SPAS's and Remington's shell in the hand (failed before the pinch fix of 2026-11-27: check again)
-- [ ] M16+M203: after its shot, pushing the M203's barrel forward quickly doesn't open it; after firing it, the game
+- [x] (user 2026-12-09: works) M16+M203: after its shot, pushing the M203's barrel forward quickly doesn't open it; after firing it, the game
       plays its reload animation (user: no animation, the barrel worked by hand only)
 - [x] magnum: it can't fire while open (user 2026-12-02: the checklist's fail was mislabelled)
 - [ ] magnum: taking a speed loader at the chest with the off hand's grip, held between thumb and fingers (fail):
-      it shows only the rounds left from the last load (or one); taken at the chest it should be a full loader of six (user)
+      it shows only the rounds left from the last load (or one); taken at the chest it should be a full loader of six (user).
+      User 2026-12-09: the grip at the chest starts the game's hold of the loader from its animation, held till
+      the rounds are in the gun, and the loading in on the game's animation too
 - [ ] magnum: a game animation still takes over the magnum or the hands while it's out (fail): after every shot it
       plays the hammer clicking back; keep the gun's parts moving (and the sound) but not the arms or hands (user).
       2026-12-01: every arm bone frozen as settled (not relative to the gun hand, which the pull turned): test
@@ -494,18 +497,19 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 ## From the user's run of 2026-11-29 (2026-12-01)
 - [ ] (built 2026-12-04) the walther's off hand's middle finger mangled, the uzi's little finger (user): LayOddFinger lays the odd one of middle/ring/little as the most regular; check, and read its "fingers apart" log line
 - [x] G36C stock: modelled from the user's photos (tools/g36stock.py), baked from the gun's texture (user: looks good; 12.5% smaller since)
-- [ ] MP5 fire modes fire alike (user): fixed 2026-12-01 (hooks.cpp keeps single 1, burst 3 a pull): the user's test
-- [ ] HD on, guns unchanged (user): read the "hd: gun list texture" lines; gun skins with no pack image need pairs
+- [x] (user 2026-12-09: done) MP5 fire modes fire alike (user): fixed 2026-12-01 (hooks.cpp keeps single 1, burst 3 a pull): the user's test
+- [x] (user 2026-12-09: HD works for the most part) HD on, guns unchanged (user): read the "hd: gun list texture" lines; gun skins with no pack image need pairs
       (the PS2 pack's gun sheets may be laid out differently: match by hand on review sheets)
-- [ ] the invisible fence that blocks the path (HD off; S:\BlackQuest_videos6-12-01\PLAN.md item 4)
+- [x] (user 2026-12-09: a fence not drawn with HD on; the regular textures dumped since) the invisible fence that blocks the path (HD off; S:\BlackQuest_videos6-12-01\PLAN.md item 4)
 - [x] (2026-12-02) magnum's "barrel's end from the muzzle" log: the tip finder took bone 75, the magnum's barrel is 111
       (BarrelRoot shared with LogBarrel): the next log to check
 - [x] (built 2026-12-06, hooks.cpp ShellEject) spent shells (user 2026-12-01): ejected from a fixed place now; they should leave each gun's ejection port as
       drawn in the hand, flying out the way the port faces, moving with the gun
-- [ ] ejection ports on the wrong side (user 2026-12-01): every gun whose port is modelled on the left (the AK's,
+- [x] (dropped, user 2026-12-09: the game's charm, left as is) ejection ports on the wrong side (user 2026-12-01): every gun whose port is modelled on the left (the AK's,
       see "later" above; check each gun) mirrored to the right as the real gun has it, with its ejection to match
 - [ ] mission 1's pistol started empty (user 2026-12-02): built a load from the reserve for a gun first held empty in a
-      level's first 30 s, and the kept slides dropped at a level's start: the user's test (the log says which it was)
+      level's first 30 s, and the kept slides dropped at a level's start: the user's test (the log says which it was).
+      User 2026-12-09: it still drops its magazine when A clears the message at the level's start
 
 ## On-device build (2026-12-03, ondevice/, app/build.gradle -Pondevice; NOTES "the game built on the headset")
 - [x] compile test on the Quest 3: 191.7 s for recompile + compile + link (6 jobs, with -g)
@@ -520,6 +524,11 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       slides forward after a shot (moves with it); let go while open, it can be gripped again at that same (moved)
       spot to close it, the hand riding the tube back. The grab and drawn spots are right now (vr_gun.cpp grl_tube,
       g_grl_take_fwd; the M16+M203's ride, off_back = -0.13 x VrSlide, is the pattern)
+
+## Co-op (user 2026-12-08)
+- [ ] a health bar under each partner's name tag (vr_tags.cpp): small, made of little segments like the game's own
+      health bar, colour-coded the same way as the game's (its colours by how much is left); the partner's health
+      sent with the tag's data (coop)
 
 ## Separate project: PC VR (user 2026-12-07, on hold)
 - [ ] Venture (the Quest emulator for PC VR): someone else is testing it; the user reports back. First test then: import

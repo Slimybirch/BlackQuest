@@ -1129,7 +1129,9 @@ void DevGive(X86Context& ctx) {
     uint32_t held = R32(l.inventory + kInvHeld);
     if (weapons::HeldCode() == want && (!supp || (held && R32(held + kWeaponSuppressed)))) {
         if (!got) got = now;
-        if (now - got > 10 && at + 1 < list.size()) at++, got = 0, tries = 0;
+        // (20 s each while the game's reloads are recorded, dev_dumpreload: three of its reload taps a gun)
+        static const double hold = std::filesystem::exists(app::ExeDir() / "dev_dumpreload") ? 20 : 10;
+        if (now - got > hold && at + 1 < list.size()) at++, got = 0, tries = 0;
         else if (at + 1 >= list.size()) tries = 10;  // the last one given: done (a test may change it after)
         return;
     }

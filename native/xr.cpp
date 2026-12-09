@@ -72,7 +72,12 @@ bool g_views_valid = false;
 VkFormat g_view_format = VK_FORMAT_R8G8B8A8_UNORM;
 XrSessionState g_state = XR_SESSION_STATE_UNKNOWN;
 std::atomic<uint32_t> g_no_render{0};  // frames the runtime said not to render (FrameReport)
-std::atomic<int64_t> g_period_ns{0};  // the display's frame period, from xrWaitFrame (dynamic resolution's target)
+std::atomic<int64_t> g_period_ns{0};
+std::atomic<uint64_t> g_share_wait_us{0};  // xrWaitFrame's holds since the last TakeWaitShare
+std::atomic<uint32_t> g_share_n{0};
+int g_eyes_drawn = 3;  // render thread: the eyes drawn this frame (1 left, 2 right), SetEyesDrawn
+XrView g_shown_views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};  // each eye's picture: the views it was drawn from
+bool g_shown_ok[2] = {};  // the display's frame period, from xrWaitFrame (dynamic resolution's target)
 std::atomic<uint32_t> g_wait_us{0}, g_worst_us{0}, g_slow{0};  // xrWaitFrame's hold, the longest gap, gaps > 21 ms
 bool g_running = false;
 bool g_frame_begun = false;
@@ -900,6 +905,9 @@ bool BeginFrame() {
         auto t = std::chrono::steady_clock::now();
         g_wait_us.fetch_add(uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(t - wait_from).count()),
                             std::memory_order_relaxed);
+        g_share_wait_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t - wait_from).count()),
+                                  std::memory_order_relaxed);
+        g_share_n.fetch_add(1, std::memory_order_relaxed);
         static auto prev = t;
         uint32_t gap = uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(t - prev).count());
         prev = t;
@@ -1081,8 +1089,10 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
         XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                   {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         for (int e = 0; e < 2; e++) {
-            pv[e].pose = g_render_views[e].pose;
-            pv[e].fov = g_render_views[e].fov;
+            // (an eye not drawn this frame, the eyes in turns: its last picture, from the views it was drawn with)
+            if ((g_eyes_drawn & (1 << e)) || !g_shown_ok[e]) g_shown_views[e] = g_render_views[e], g_shown_ok[e] = true;
+            pv[e].pose = g_shown_views[e].pose;
+            pv[e].fov = g_shown_views[e].fov;
             pv[e].subImage.swapchain = g_eye_chain[e];
             pv[e].subImage.imageRect = {{0, 0}, {int32_t(g_eye_extent.width), int32_t(g_eye_extent.height)}};
         }
@@ -1381,5 +1391,17 @@ namespace xr {
 float DisplayHz() {
     const int64_t p = g_period_ns.load(std::memory_order_relaxed);
     return p > 0 ? 1e9f / float(p) : 72.0f;
+}
+}  // namespace xr
+
+namespace xr {
+// render thread, before EndFrame: the eyes drawn this frame (1 left, 2 right; 3 both)
+void SetEyesDrawn(int mask) { g_eyes_drawn = mask; }
+// the headset's wait (xrWaitFrame's hold) over its frame period, on average since the last call: headroom
+float TakeWaitShare() {
+    const uint64_t us = g_share_wait_us.exchange(0);
+    const uint32_t n = g_share_n.exchange(0);
+    const int64_t p = g_period_ns.load(std::memory_order_relaxed);
+    return n && p > 0 ? float(us) * 1000.0f / float(n) / float(p) : 0.0f;
 }
 }  // namespace xr

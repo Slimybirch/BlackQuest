@@ -30,6 +30,7 @@ using namespace layout;
 namespace d3d {
 void ViewScale(float xy);
 void SceneDraws(int kind);
+void VrViewUsed(const float* cam);  // d3d8.cpp: the player's own camera, transform slot 5
 }
 
 namespace weapons { std::string HeldCode(); uint32_t InvBusy(); }  // weapons.cpp
@@ -249,6 +250,17 @@ X86_FUNC(sub_00176F60) {
     bool gun = g_gun != 1 && gun_list;
     if (gun) d3d::ViewScale(g_gun);
     if (gun_list) game::VrGunFrame(ctx);
+    if (!gun_list && stereo::Eyes() == 2) {
+        // the player's camera, unshaken (its rows at +0xD0: left, up, at, the eye), for the renderer to take the game's
+        // shake off by (SCREEN SHAKE)
+        float cam[16];
+        const uint32_t rows = Player() + 0xD0;
+        for (int r = 0; r < 4; r++) {
+            for (int k = 0; k < 3; k++) cam[r * 4 + k] = G<float>(rows + 16 * r + 4 * k);
+            cam[r * 4 + 3] = r == 3 ? 1.0f : 0.0f;
+        }
+        d3d::VrViewUsed(cam);
+    }
     d3d::SceneDraws(gun_list ? 2 : 1);
     __imp__sub_00176F60(ctx, base);
     d3d::SceneDraws(0);
@@ -570,6 +582,7 @@ static void RestoreAmmo(uint32_t weapon, const KeptAmmo& kept) {
 namespace game {
 uint32_t VrHideReserve(uint32_t ctrl);  // vr_reload.cpp: the reserve word to hide, 0 none
 uint32_t VrHideReserve2(uint32_t ctrl);  // and the M203's
+uint32_t VrHideReserve3(uint32_t ctrl);  // and the gun's own kind's (the silver guns': not the record's)
 bool VrTakeThrow(float* pos, float* vel);  // vr_grenade.cpp: a grenade thrown by hand, its place and velocity
 }
 X86_EXTERN_FUNC(__imp__sub_001DD000);
@@ -630,11 +643,16 @@ X86_FUNC(sub_001EEFD0) {
     // phase 5: reloading by hand: every way the game starts a reload (0x1EF4D7, FUN_001BB340 at 0x1BB35E, both
     // called from in here) needs reserve rounds, so the player's gun shows none while this runs; the reserve comes
     // back after, with whatever the call added (a pickup)
-    uint32_t hidden = game::VrHideReserve(weapon), hidden2 = game::VrHideReserve2(weapon);
+    uint32_t hidden = game::VrHideReserve(weapon), hidden2 = game::VrHideReserve2(weapon),
+             hidden3 = game::VrHideReserve3(weapon);
     if (hidden2 == hidden) hidden2 = 0;
-    uint16_t saved = hidden ? G<uint16_t>(hidden) : 0, saved2 = hidden2 ? G<uint16_t>(hidden2) : 0;
+    if (hidden3 == hidden || hidden3 == hidden2) hidden3 = 0;
+    uint16_t saved = hidden ? G<uint16_t>(hidden) : 0, saved2 = hidden2 ? G<uint16_t>(hidden2) : 0,
+             saved3 = hidden3 ? G<uint16_t>(hidden3) : 0;
     if (hidden) G<uint16_t>(hidden) = 0;
     if (hidden2) G<uint16_t>(hidden2) = 0;
+    if (hidden3) G<uint16_t>(hidden3) = 0;
+    const uint32_t state_before = R32(weapon + kWeaponState);
     float& wait = G<float>(weapon + kWeaponWait);
     // the fire modes in vr (user 2026-12-01: the MP5's changed on the hud, not in its fire): the mode is the ammo
     // record's +0x20 (0 fully automatic, 1 burst fire, 2 single shot: the hud's words at each press, dev_strlog) and
@@ -668,6 +686,17 @@ X86_FUNC(sub_001EEFD0) {
     bool shot = Rounds(weapon) < rounds;
     if (hidden) G<uint16_t>(hidden) = uint16_t(std::min<uint32_t>(saved + G<uint16_t>(hidden), 0xFFFF));
     if (hidden2) G<uint16_t>(hidden2) = uint16_t(std::min<uint32_t>(saved2 + G<uint16_t>(hidden2), 0xFFFF));
+    if (hidden3) G<uint16_t>(hidden3) = uint16_t(std::min<uint32_t>(saved3 + G<uint16_t>(hidden3), 0xFFFF));
+    if (hidden) {
+        // a reload the game started anyway (4 by the state machine, 5 by FUN_001BB340) on a gun reloaded by hand:
+        // taken back before its animation runs, and told (the silver guns', user 2026-12-08)
+        const uint32_t after = R32(weapon + kWeaponState);
+        if ((after == 4 || after == 5) && after != state_before) {
+            W32(weapon + kWeaponState, state_before == 4 || state_before == 5 ? 0 : state_before);
+            LOGR("vr reload: the game's own reload (state %u) started on %s, taken back to %u", after,
+                 weapons::HeldCode().c_str(), R32(weapon + kWeaponState));
+        }
+    }
     RestoreAmmo(weapon, kept);
     uint32_t me = R32(weapon + kWeaponOwner);
     // the rapid fire cheat: a shot's wait, its fire mode's +0x20, is that many times shorter
@@ -748,8 +777,12 @@ static void SkipInspection(uint32_t ac) {
         if (name != last && bns < 120 && weapons::HeldCode() == "BNS") bns++, LOGR("weapons: BNS clip %s", name.c_str());
         last = name;
     }
-    // the M203's fire clip (FP_bns_S_126, 2.8 s after each grenade: user 2026-12-06, still played): run to its end
-    if (name == "FP_bns_S_126") {
+    // the M203's fire clip (FP_bns_S_126, 2.8 s after each grenade: user 2026-12-06, still played), and every gun's
+    // draw (S_102, S_173 when empty: black-pc's notes, the pistol's 67 frames; it racks the gun as it comes up, and
+    // the off hand couldn't take the gun till it was done, user 2026-12-09): run to its end
+    const bool draw = name.size() > 7 && name.compare(0, 3, "FP_") == 0 &&
+                      (name.compare(name.size() - 6, 6, "_S_102") == 0 || name.compare(name.size() - 6, 6, "_S_173") == 0);
+    if (name == "FP_bns_S_126" || draw) {
         uint32_t pl = R32(ac + kAnimClip);
         float total, t;
         bool total_int, t_int;
@@ -761,7 +794,7 @@ static void SkipInspection(uint32_t ac) {
                 else std::memcpy(HostPtr(pl + off), &end, 4);
             }
             static int told = 0;
-            if (told++ < 10) LOGR("weapons: the M203's fire clip run to its end (%.0f of %.0f)", t, total);
+            if (told++ < 20) LOGR("weapons: %s run to its end (%.0f of %.0f)", name.c_str(), t, total);
         }
         return;
     }

@@ -134,6 +134,10 @@ final class GameBuilder extends Job {
         lib.delete();
         if (!so.renameTo(lib)) throw new IOException("cannot move " + so + " to " + lib);
         writeText(new File(dir, "stamp"), toolchainVersion(ctx) + " " + xbe.sha + "\n");
+        // the off hand's grips from the disc's animations (GripExtractor: its failure only logs, the game stands)
+        status("Reading the hands' grips from the game's animations");
+        File own = ctx.getExternalFilesDir(null);
+        if (own != null) GripExtractor.run(Places.gameFolders(ctx), new File(own, "vr_grips_disc.bin"), this::say);
         // the sources and objects (some 200 MB) go; a rebuild recompiles in a few minutes
         deleteTree(build);
         say(String.format(Locale.US, "SUMMARY recompile %s, compile %s, link %s, total %s; %s %d KB", secs(recompMs),

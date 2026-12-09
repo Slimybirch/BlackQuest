@@ -477,6 +477,31 @@ private:
                 Finish(b);
                 continue;
             }
+            // the eyes in turns (EYES DRAWN; Black-VR's way): a frame's batches replayed once, into one eye's targets,
+            // as the flat game's are (the left eye's state; read-backs and the present in the same pass). The eye is
+            // chosen at the frame's first batch and kept to its present
+            if (b && stereo::Eyes() == 2 && pending_.empty()) {
+                if (alt_eye_ < 0 && !alt_mid_) {
+                    alt_eye_ = stereo::AltEye();
+                    if (alt_eye_ < 0 && alt_was_) states_[1] = states_[0];  // (back to both: the right eye's state caught up)
+                    alt_was_ = alt_eye_ >= 0;
+                }
+                if (alt_eye_ >= 0) {
+                    stereo::BeginEye(alt_eye_);
+                    stereo::SetAltFrame(true);
+                    bool present = false;
+                    for (const Cmd& c : b->cmds) {
+                        Execute(*b, c, kMono);
+                        present |= c.op == Op::Present;
+                    }
+                    Finish(b);
+                    alt_mid_ = !present;
+                    if (present) alt_eye_ = -1;
+                    continue;
+                }
+                stereo::SetAltFrame(false);
+                alt_mid_ = true;  // (a frame begun with both eyes stays so till its present)
+            }
             bool present = false;
             if (b) {
                 stereo::BeginEye(0);
@@ -500,6 +525,7 @@ private:
             }
             for (Batch* p : pending_) Finish(p);
             pending_.clear();
+            if (present) alt_mid_ = false;  // (a frame ends at its present, not a flush mid-frame)
         }
         std::lock_guard lock(m_);
         exited_ = true;
@@ -584,6 +610,9 @@ private:
 
     // the render thread: the state as each eye's replay has it (mono uses the first)
     State states_[3];  // the left eye's, the right's, the scope's
+    // the eyes in turns: this frame's eye (-1 not chosen yet, or both), a frame under way, the last frame's was one eye
+    int alt_eye_ = -1;
+    bool alt_mid_ = false, alt_was_ = false;
     State scope_start_;  // the right eye's state before its replay: the scope's replays from it
     std::vector<Batch*> pending_;  // stereo: drawn for the left eye, not yet for the right
 

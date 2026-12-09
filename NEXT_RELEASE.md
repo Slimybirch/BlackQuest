@@ -1,0 +1,14 @@
+- Heavy fights keep their frame rate: the eyes are drawn in turns while it's heavy (VR settings > Graphics > Eyes drawn)
+- AK: the rounds on its magazine look real (brass and copper), sitting right on top of a magazine you hold
+- Screen shake a little less, and a Comfort option to turn it off
+- AK: an empty magazine shows no rounds; explosions drawn in both eyes when the eyes take turns
+- Hand grenade: bigger, sits in the palm, a matte body with shiny metal parts
+- AK: the trigger hand holds the grip like the M16 (tidy fingers)
+- Reloading: the off hand holds magazines, speed loaders, slides and charging handles with the game's own grips
+- Magnum: double action, the hammer drawn back by the trigger's pull and slamming down at the shot
+- Every gun: no cocking animation when picked up or switched to, so it can be gripped at once
+- Magnum: a speed loader from the chest shows all six rounds, and the hand keeps the game's grip on it as it goes in
+- Mission 1: pressing A to clear the start message no longer drops the pistol's magazine
+- Black Ops (silver guns): the game's own reload no longer takes over
+- The headset build reads the off hand's grips straight from the game's animations on your disc (no learning run)
+- M249: reloaded by hand like the real gun, every step on the game's own animation: box, top cover up, belt onto the tray, cover down, rack

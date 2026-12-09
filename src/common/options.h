@@ -54,6 +54,12 @@ struct Options {
     // vr: the render resolution lowered while frames run late (a big fight: user 2026-12-07, 29-44 fps), up to
     // RENDER RESOLUTION again once they hold the headset's rate (native/dynamic_resolution.cpp)
     bool vr_dynamic_res = true;
+    // vr: the eyes drawn in turns, one a frame (Black-VR's way, MIT: each eye's picture shown from where it was drawn,
+    // the headset's reprojection between), halving a frame's work: 0 never, 1 only while even the lowest dynamic
+    // resolution can't hold the headset's rate (user 2026-12-08), 2 always
+    uint32_t vr_alt_eyes = 1;
+    // vr: the game's screen shake (explosions shaking its camera): kept at 88% (user 2026-12-08: 10-13% less), or none
+    bool vr_screen_shake = true;
     uint32_t vr_refresh = 0;    // vr: the display's refresh rate in Hz (0 the headset's own)  // vr: degrees a flick of the right stick turns the body; 0 turns smoothly (user)
     // the render resolution follows the frame rate (native/dynamic_resolution.cpp): down when it falls under the
     // target, up again once it holds the target this many seconds; within min and max, percent of the screen's

@@ -41,6 +41,9 @@
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
 #include "host.h"
+namespace stereo {
+extern std::atomic<int> g_alt_eye;  // below: the eye the next frame draws, the eyes in turns
+}  // namespace stereo
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 #include "vk_shader.h"
@@ -89,7 +92,8 @@ bool VrStockShell();  // the extra mesh is the held shotgun's shell (drawn in th
 bool VrGrenadeInHand();  // vr_grenade.cpp: a hand grenade held (the extra mesh is it)
 int64_t VrThrownMs();    // vr_grenade.cpp: steady ms of the last throw (dev_drawdiff)
 bool VrM67World(const uint8_t*& verts, uint32_t& bytes, const uint16_t*& idx, uint32_t& count);  // vr_gun.cpp
-bool VrOwnTexture(int id, std::vector<uint8_t>& px, uint32_t& w, uint32_t& h);  // vr_gun.cpp: 1 M67, 2 M433
+bool VrOwnTexture(int id, std::vector<uint8_t>& px, uint32_t& w, uint32_t& h);
+bool VrDropAkRounds(uint32_t id, const uint8_t*& verts, uint32_t& vbytes, const uint16_t*& idx, uint32_t& count);  // vr_gun.cpp  // vr_gun.cpp: 1 M67, 2 M433
 int VrExtraOwn();        // vr_gun.cpp: the extra mesh's own texture now (0 none)
 bool VrPoseGun(float yaw, float pitch, const float* frame, float (*c)[4], const uint8_t* vb, uint32_t stride,
                uint32_t vbytes, const void* indices, bool index16, uint32_t count, int32_t base);  // vr_gun.cpp
@@ -1248,7 +1252,91 @@ bool HudMatrix(int eye, float aspect, float* out) {
 // it stays at the face wherever the player stands (the room's origin is where the session started)
 // arm: the gun list's arms split between the hands (1 the gun hand's part, 0 the left arm), plane then the clip
 // plane on the game's clip position that keeps that part (EyeHlsl)
+// the game's screen shake (vr): its render camera's view (transform slot 2) against the player's own camera (slot 5,
+// hooks.cpp) is the shake; C (d3d rows: the shaken view space into the unshaken) blended from identity by how much is
+// taken off (SCREEN SHAKE: 12%, or all). The player's camera read either way round (rows as they are, or its x
+// mirrored, RenderWare's): the one nearer the render camera. Nothing done for a gap too big to be a shake (a scripted
+// camera). g_shake_ms: when a shake was last seen (the eyes drawn both while it lasts: stereo::AltEye)
+std::atomic<int64_t> g_shake_ms{0};
+// g_burst_ms: when a burst of effect draws (an explosion's fire, smoke, sparks) was last seen: the eyes drawn both
+// while it lasts too (user 2026-12-08: explosions looked off with the eyes in turns, each eye's fire a frame apart)
+std::atomic<int64_t> g_burst_ms{0};
+bool ShakeCorrection(const State& s, float* ccol) {
+    if (s.transforms[5][15] != 1.0f) return false;
+    const float* vg = s.transforms[kTsView].data();
+    // the player's view: the inverse of its camera (rows l, u, a, e): x' = (p - e) . (l, u, a)
+    const float* m = s.transforms[5].data();
+    float best[16];
+    float best_err = 1e9f;
+    for (int mirror = 0; mirror < 2; mirror++) {
+        float vp[16] = {};
+        for (int j = 0; j < 3; j++)
+            for (int i = 0; i < 3; i++) vp[i * 4 + j] = m[j * 4 + i] * (mirror && j == 0 ? -1.0f : 1.0f);
+        for (int j = 0; j < 3; j++) {
+            float t = 0;
+            for (int i = 0; i < 3; i++) t += m[12 + i] * vp[i * 4 + j];
+            vp[12 + j] = -t;
+        }
+        vp[15] = 1;
+        // C = Vg^-1 Vp (rotation part orthonormal: Vg^-1's 3x3 its transpose)
+        float vgi[16] = {};
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++) vgi[i * 4 + j] = vg[j * 4 + i];
+        for (int j = 0; j < 3; j++) {
+            float t = 0;
+            for (int i = 0; i < 3; i++) t += vg[12 + i] * vgi[i * 4 + j];
+            vgi[12 + j] = -t;
+        }
+        vgi[15] = 1;
+        float c[16] = {};
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++) c[i * 4 + j] += vgi[i * 4 + k] * vp[k * 4 + j];
+        float err = 0;
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++) err += std::fabs(c[i * 4 + j] - (i == j ? 1.0f : 0.0f));
+        if (err < best_err) best_err = err, std::memcpy(best, c, sizeof(c));
+    }
+    // its turn (angle) and its move
+    const float tr = best[0] + best[5] + best[10];
+    const float ang = std::acos(std::clamp((tr - 1) / 2, -1.0f, 1.0f));
+    const float move = std::sqrt(best[12] * best[12] + best[13] * best[13] + best[14] * best[14]);
+    {
+        static int told = 0;
+        static int64_t next = 0;
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (ang > 0.0015f || move > 0.004f * kUnitsPerMetre) g_shake_ms.store(now, std::memory_order_relaxed);
+        if (told < 40 && now >= next && (ang > 0.0015f || move > 0.004f)) {
+            told++, next = now + 500;
+            LOGR("vr shake: the game's camera off the player's by %.2f deg, %.3f m (taken off %s)", ang * 57.2958f, move,
+                 ::game::Opt().vr_screen_shake ? "12%" : "all");
+        }
+    }
+    if (ang > 0.35f || move > 1.5f * kUnitsPerMetre || ang < 1e-5f) return false;  // (a scripted camera; or none)
+    const float a = ::game::Opt().vr_screen_shake ? 0.12f : 1.0f;  // of it taken off
+    // the turn scaled by a about its axis (Rodrigues), the move by a
+    float axis[3] = {best[6] - best[9], best[8] - best[2], best[1] - best[4]};  // (rows: R^T - R's skew)
+    float al = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    float rr[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    if (al > 1e-7f) {
+        for (float& x : axis) x /= al;
+        const float th = ang * a, c = std::cos(th), sn = std::sin(th), t = 1 - c;
+        const float x = axis[0], y = axis[1], z = axis[2];
+        // (row convention: the same sense as best's rows)
+        const float rot[9] = {t * x * x + c,     t * x * y + sn * z, t * x * z - sn * y,
+                              t * x * y - sn * z, t * y * y + c,     t * y * z + sn * x,
+                              t * x * z + sn * y, t * y * z - sn * x, t * z * z + c};
+        std::memcpy(rr, rot, sizeof(rr));
+    }
+    float cr[16] = {rr[0], rr[1], rr[2], 0, rr[3], rr[4], rr[5], 0, rr[6], rr[7], rr[8], 0,
+                    best[12] * a, best[13] * a, best[14] * a, 1};
+    Transpose(cr, ccol);  // (into the eye matrix's columns)
+    return true;
+}
+
 bool EyeMatrix(const State& s, GuestExtent size, int eye, bool gun, float* out, int arm = -1, float* plane = nullptr) {
+    const bool gun_draw = gun;
     xr::EyeView ev;
     if (!(eye == stereo::kScopeEye ? ::game::VrScopeEye(ev) : xr::RenderEye(eye, ev))) return false;
     const float* P = s.transforms[kTsProjection].data();  // d3d rows: clip = v · P
@@ -1330,6 +1418,9 @@ bool EyeMatrix(const State& s, GuestExtent size, int eye, bool gun, float* out, 
     float m[16];
     Mul4(vpc, pe, m);
     Mul4(m, view, m);
+    // the world's (not the gun's): the game's screen shake taken off by SCREEN SHAKE's share
+    float shake[16];
+    if (!gun_draw && arm < 0 && ShakeCorrection(s, shake)) Mul4(m, shake, m);
     Mul4(m, pinv, m);
     Mul4(m, vpinv, m);
     std::memcpy(out, m, sizeof(m));
@@ -1626,6 +1717,10 @@ private:
     // stereo: each eye its own render targets, the other eye's waiting in other_targets_ until BeginEye swaps them
     bool stereo_ = false;
     int eye_ = 0;
+    bool alt_frame_ = false;  // this frame's replay was one eye's alone (render thread: SetAltFrame)
+  public:
+    void SetAltFrame(bool on) { alt_frame_ = on; }
+  private:
     std::unordered_map<uint64_t, Target> other_targets_;
     // the scope's view (stereo::kScopeEye): its targets, or the right eye's while it replays; its last picture
     std::unordered_map<uint64_t, Target> scope_targets_;
@@ -1643,6 +1738,8 @@ private:
     bool scene_proj_ok_[2] = {};
     bool last_theater_ = true;  // the last present went to the theater screen: no hud plane
     uint32_t frame_world_ = 0;
+    uint32_t frame_effect_ = 0;  // effect draws this frame (the one eye counted): a burst marks an explosion
+    float effect_avg_ = 0;       // their running average
     std::set<std::array<uint32_t, 3>> dev_kinds_;  // dev_drawdiff: this frame's world draws' kinds  // world draws since the last present: none puts the frame on the theater screen
     bool panel_ = false;        // DrawFrame is drawing the settings panel's quad: cleared transparent
     float stat_proj_[16] = {};
@@ -4081,14 +4178,33 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     VkDescriptorSet stock_set = VK_NULL_HANDLE;
     // our models' own textures (vr_gun.cpp), each made once: 1 the M67 (the hand's grenade, every grenade the world
     // draws), 2 the M433 (the grenade launcher's round)
-    static Image own_tex[3];
+    // 3 the AK's rounds (the user's photo unwrapped: app asset vr/ak_round.png)
+    static Image own_tex[4];
     auto own_ready = [&](int id) {
-        static bool tried[3] = {};
+        static bool tried[4] = {};
         if (!tried[id]) {
             tried[id] = true;
             std::vector<uint8_t> px;
             uint32_t w = 0, h = 0;
-            if (::game::VrOwnTexture(id, px, w, h)) {
+            bool got = false;
+            if (id == 3) {
+                SDL_Surface* png = SDL_LoadPNG("vr/ak_round.png");
+                SDL_Surface* sf = png ? SDL_ConvertSurface(png, SDL_PIXELFORMAT_ARGB8888) : nullptr;  // B G R A in memory
+                SDL_DestroySurface(png);
+                if (sf) {
+                    w = uint32_t(sf->w), h = uint32_t(sf->h);
+                    px.resize(size_t(w) * h * 4);
+                    for (uint32_t y = 0; y < h; y++)
+                        std::memcpy(&px[size_t(y) * w * 4], static_cast<const uint8_t*>(sf->pixels) + size_t(y) * sf->pitch, size_t(w) * 4);
+                    SDL_DestroySurface(sf);
+                    got = true;
+                } else {
+                    LOGE("vulkan: vr/ak_round.png: %s", SDL_GetError());
+                }
+            } else {
+                got = ::game::VrOwnTexture(id, px, w, h);
+            }
+            if (got) {
                 EndRender();
                 if (!PixelImage(own_tex[id], px, w * 4, w, h)) own_tex[id] = {};
             }
@@ -4310,7 +4426,10 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (gun) stat_gun_++;
     if (hud) stat_hud_++;
     if (a.pretransformed && depth && !overlay) stat_flat_z_++;
-    if ((world || gun) && eye_ == 0) frame_world_++;
+    // (once a frame: the left eye's pass, or the one eye a frame draws when they take turns; counted for the left alone,
+    // every right-eye frame in turns read as a menu and went to the theater screen: user 2026-12-08, the right eye flashed)
+    if ((world || gun) && (eye_ == 0 || alt_frame_)) frame_world_++;
+    if (world && !listed && (eye_ == 0 || alt_frame_)) frame_effect_++;
     // dev_drawdiff: the world draws' kinds (stride, vertex bytes, indices) each frame, to find what a throw adds
     static const bool drawdiff = std::filesystem::exists(app::ExeDir() / "dev_drawdiff");
     if (drawdiff && world && eye_ == 0 && a.buffer_count)
@@ -4501,6 +4620,32 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             std::memcpy(pc, eye_m, 64);
             vkCmdPushConstants(Cb(), layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), pc);
             vkCmdDrawIndexed(Cb(), uint32_t(ind->size()), 1, 0, 0, 0);
+            // an AK's magazine: our rounds on it too, with their own texture (the user's photo)
+            const uint8_t* rv = nullptr;
+            const uint16_t* ri = nullptr;
+            uint32_t rvb = 0, ric = 0;
+            if (::game::VrDropAkRounds(ids[k], rv, rvb, ri, ric) && own_ready(3)) {
+                VkImageView rviews[4];
+                for (int i = 0; i < 4; i++) rviews[i] = stages.view[i];
+                rviews[0] = own_tex[3].view;
+                BindSet(Set(rviews, samplers), vcd.off, dc.off);
+                Alloc rvbuf = Upload(rvb, 16);
+                std::memcpy(rvbuf.cpu, rv, rvb);
+                VkDeviceSize roff = rvbuf.off;
+                vkCmdBindVertexBuffers(Cb(), 0, 1, &rvbuf.buf, &roff);
+                std::vector<uint16_t> rstrip;
+                const uint16_t* rind = ri;
+                uint32_t rcount = ric;
+                if (a.strip) {
+                    for (uint32_t i = 0; i + 2 < ric; i += 3)
+                        rstrip.insert(rstrip.end(), {ri[i], ri[i], ri[i + 1], ri[i + 2], ri[i + 2], ri[i + 2]});
+                    rind = rstrip.data(), rcount = uint32_t(rstrip.size());
+                }
+                Alloc rix = Upload(rcount * 2, 4);
+                std::memcpy(rix.cpu, rind, rcount * 2);
+                vkCmdBindIndexBuffer(Cb(), rix.buf, rix.off, VK_INDEX_TYPE_UINT16);
+                vkCmdDrawIndexed(Cb(), rcount, 1, 0, 0, 0);
+            }
         }
     }
 }
@@ -5143,6 +5288,20 @@ void VulkanBackend::Present(const Surface& front) {
         bool theater = frame_world_ == 0;
         frame_world_ = 0;
         {
+            // an explosion: the effect draws jump well over their running average (a gunfight's sparks and smoke
+            // don't); both eyes drawn for a while after (stereo::AltEye)
+            float n = float(frame_effect_);
+            frame_effect_ = 0;
+            if (!theater && n > std::max(40.0f, 1.8f * effect_avg_ + 12.0f)) {
+                int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch()).count();
+                if (now - gpu::g_burst_ms.load(std::memory_order_relaxed) > 1500)
+                    LOGR("stereo: effect burst %.0f draws (average %.1f): both eyes", n, effect_avg_);
+                gpu::g_burst_ms.store(now, std::memory_order_relaxed);
+            }
+            effect_avg_ += (n - effect_avg_) * (theater ? 0.0f : 0.02f);
+        }
+        {
             // dev_drawdiff: the kinds a throw added (seen within 2 s after it, not in the frame before it), once each
             static std::set<std::array<uint32_t, 3>> before, told;
             static int64_t thrown_seen = 0;
@@ -5168,11 +5327,16 @@ void VulkanBackend::Present(const Surface& front) {
             got[0] = got[1] = begun && xr::AcquireScreen(xr::kTheater, idx[0]);
             if (got[0]) DrawFrame(eyes[0], idx[0]);
         } else {
+            // (the eyes in turns: this frame's eye alone, the other keeps its last picture)
+            const bool alt = alt_frame_;
             for (int e = 0; e < 2; e++) {
+                if (alt && e != eye_) continue;
                 got[e] = begun && xr::AcquireScreen(e, idx[e]);
                 if (got[e]) DrawFrame(eyes[e], idx[e]);
             }
         }
+        const int drawn_mask = theater ? 3 : (got[0] ? 1 : 0) | (got[1] ? 2 : 0);
+        xr::SetEyesDrawn(drawn_mask);
         // the settings panel beside the game's menus: imgui on its own swapchain (xr.cpp places its quad)
         uint32_t pidx = 0, cidx = 0;
         bool panel = begun && app::MenuOpen() && xr::AcquireScreen(xr::kPanel, pidx);
@@ -5208,7 +5372,10 @@ void VulkanBackend::Present(const Surface& front) {
         if (panel) xr::ReleaseScreen(xr::kPanel);
         for (int e = 0; e < 2 && !theater; e++)
             if (got[e]) xr::ReleaseScreen(e);
-        xr::EndFrame(got[0] && got[1], theater, panel, card && want_card, card && want_tip);
+        xr::EndFrame(alt_frame_ && !theater ? (got[0] || got[1]) : got[0] && got[1], theater, panel, card && want_card,
+                     card && want_tip);
+        // the next frame's eye, in turns
+        if (alt_frame_) stereo::g_alt_eye.store(1 - eye_, std::memory_order_relaxed);
         if (presents_ % 360 == 0) {
             const float* p = stat_proj_;
             // flat z: pretransformed depth-tested draws off the 2d layer (cpu-projected effects would show here)
@@ -5327,6 +5494,24 @@ void WaitGpuFrame(uint64_t n) {
 namespace stereo {
 int Eyes() { return gpu::g_vulkan && gpu::g_vulkan->Stereo() ? 2 : 1; }
 bool Scope() { return Eyes() == 2 && ::game::VrScopeWanted(); }
+// the eyes in turns (Black-VR's way): each frame one eye's replay alone, the other shown from its last picture;
+// flipped at each present. Not with a scope up (its own replay follows the right eye's)
+std::atomic<int> g_alt_eye{0};
+int AltEye() {
+    if (Eyes() != 2 || !dynres::AltEyes() || Scope()) return -1;
+    // (a screen shake under way: both eyes, so they shake alike: user 2026-12-08, in turns it looked odd)
+    {
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (now - gpu::g_shake_ms.load(std::memory_order_relaxed) < 1500) return -1;
+        // (an explosion's effects: both eyes too, user 2026-12-08)
+        if (now - gpu::g_burst_ms.load(std::memory_order_relaxed) < 1500) return -1;
+    }
+    return g_alt_eye.load(std::memory_order_relaxed);
+}
+void SetAltFrame(bool on) {
+    if (gpu::g_vulkan) gpu::g_vulkan->SetAltFrame(on);
+}
 void BeginEye(int eye) {
     if (gpu::g_vulkan) gpu::g_vulkan->BeginEye(eye);
 }

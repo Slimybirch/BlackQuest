@@ -11,6 +11,7 @@
 #include "app/app.h"
 #include "common/menu.h"
 #include "common/options.h"
+#include "core/log.h"
 #include "host.h"
 #include "xr.h"
 
@@ -56,6 +57,17 @@ void Change(uint32_t to, bool up, clock::time_point now) {
 // refresh rate, never above RENDER RESOLUTION (the quiet scenes look as chosen), down to the minimum
 bool Vr() { return xr::Active() && game::Opt().vr_dynamic_res; }
 bool On() { return game::Opt().dynamic_resolution || Vr(); }
+// the eyes in turns (vr, EYES DRAWN): on when a second at the lowest resolution still falls short of the rate; off
+// again once the headset waited on us over kAltBackShare of each frame for kAltBackFor in a row (both eyes, twice the
+// work, then fit), and not back on for kAltCooldown after (a scene at the edge doesn't flip each second)
+std::atomic<bool> g_alt{false};
+constexpr float kAltBackShare = 0.55f;
+constexpr int kAltBackFor = 3;
+constexpr auto kAltCooldown = std::chrono::seconds(4);
+int g_alt_easy = 0;
+clock::time_point g_alt_left;
+bool AltEyes() { return g_alt.load(std::memory_order_relaxed); }
+
 // in vr no lower than 80% of RENDER RESOLUTION, a step at a time (user 2026-12-07: down to 40% it looked terrible)
 uint32_t VrFloor(uint32_t base) { return std::min(base, (base * 4 / 5 + kStep - 1) / kStep * kStep); }
 
@@ -94,6 +106,29 @@ void Frame() {
     if (el < kWindow) return;
     float fps = float(g_frames) / std::chrono::duration<float>(el).count();
     Restart(now);
+    if (xr::Active()) {
+        const uint32_t mode = o.vr_alt_eyes % 3;
+        const float wait = xr::TakeWaitShare();  // the headset's wait, of its frame period, over this second
+        const float rate = xr::DisplayHz();
+        bool alt = g_alt.load();
+        if (mode == 0) alt = false;
+        else if (mode == 2) alt = true;
+        else if (!alt) {
+            const uint32_t floor_p = Vr() ? VrFloor(app::Get().render_percent) : 0;
+            if (fps < rate * kLow && (!Vr() || Percent() <= floor_p) && now - g_alt_left > kAltCooldown) alt = true;
+        } else {
+            g_alt_easy = wait > kAltBackShare ? g_alt_easy + 1 : 0;
+            if (g_alt_easy >= kAltBackFor) alt = false, g_alt_left = now;
+        }
+        if (alt != g_alt.load()) {
+            g_alt_easy = 0;
+            g_alt.store(alt);
+            LOGR("dynres: the eyes %s (%.0f fps of %.0f, waited %.0f%% of a frame, %u%%)", alt ? "in turns" : "both every frame",
+                 fps, rate, wait * 100, Percent());
+        }
+    } else {
+        g_alt.store(false);
+    }
     float target = Vr() ? xr::DisplayHz() : float(std::max(o.dynamic_target_fps, 1u));
     uint32_t lo = std::min(o.dynamic_min_percent, o.dynamic_max_percent), hi = o.dynamic_max_percent;
     if (Vr()) hi = app::Get().render_percent, lo = VrFloor(hi);
