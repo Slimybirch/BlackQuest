@@ -1,9 +1,0 @@
-- Explosions with the eyes drawn in turns: both eyes drawn sooner and for longer, no crossed look; SPAS and Remington hold kept after reloading
-- Magnum: the hammer down at rest, up with the trigger pull, down at the shot, no game animation; SPAS and Remington held as gripped (no jump up)
-- M249: the belt lifts onto the tray on the game's own animation once grabbed and moved; Walther: shots land on the scope's reticle at any distance
-- Walther and magnum: still in the hand after a shot (no kick or animation, the reticle steady); Walther: no bolt sound or pause between shots
-- Magnum: no fire animation, still after every shot, a shot each trigger pull; shotguns pump easier
-- Grenades: thrown 35% faster; also taken at the left hip with the left hand and thrown from it
-- Magnum: the speed loader held in the off hand as the game's own reload holds it
-- Eyes in turns: both eyes drawn while firing, so the muzzle flash shows in both
-- M249: a dropped box's belt stays in the box (its rounds floated apart from it on the floor)
