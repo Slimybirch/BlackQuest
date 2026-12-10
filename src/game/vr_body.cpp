@@ -41,7 +41,8 @@ bool HudShown();  // hud.cpp: the player's hud drew in the last quarter second (
 bool VrDevModePress();  // vr_reload.cpp: dev_modeflip's press of the fire-mode button now
 void TestEvent(const std::string& name);  // vr_totest.cpp: the test checklist
 bool VrM203TriggerTaken();  // vr_reload.cpp: the M203's trigger (the off hand's) kept from the game
-bool VrGrenadeGrip(bool grip, bool grip_was, const xr::Hand* right, const float* head, float yaw, bool crouched,
+bool VrGrenadeGrip(bool grip, bool grip_was, const xr::Hand* right, const xr::Hand* left, const float* head, float yaw,
+                   bool crouched,
                    input::Pad& pad);  // vr_grenade.cpp
 std::atomic<int> g_mode_presses{0};  // the fire-mode button's presses (vr_reload.cpp: the SPAS's own modes)
 int VrModePresses() { return g_mode_presses.load(std::memory_order_relaxed); }
@@ -229,7 +230,7 @@ void VrControls(input::Pad& pad) {
     bool grip = pad.analog[4] >= kGripPress;
     pad.analog[4] = 0;
     // phase 6: grenades at the waist, the gun away, back over the shoulder (vr_grenade.cpp): its grip, when it's ours
-    if (VrGrenadeGrip(grip, g.grip_was, poses ? &hand[1] : nullptr, head, yaw, g.real, pad)) {
+    if (VrGrenadeGrip(grip, g.grip_was, poses ? &hand[1] : nullptr, poses ? &hand[0] : nullptr, head, yaw, g.real, pad)) {
         g.grip_was = grip;
         g.grip_switch = false;
         grip = false;

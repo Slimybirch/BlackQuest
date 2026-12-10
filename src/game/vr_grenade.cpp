@@ -114,6 +114,9 @@ bool VrTakeThrow(float* pos, float* vel) {
     float hand_speed = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
     float gain = kThrowGain + kThrowGrow * std::max(0.0f, hand_speed - kThrowFrom);
     gain = std::min(gain, hand_speed > 1e-3f ? kThrowMax / hand_speed : gain);
+    // (user 2026-12-09: 35% faster out of the hand, the cap with it)
+    constexpr float kThrowBoost = 1.35f;
+    gain = std::min(gain * kThrowBoost, hand_speed > 1e-3f ? kThrowMax * kThrowBoost / hand_speed : gain * kThrowBoost);
     for (int i = 0; i < 3; i++) vel[i] *= gain;
     if (float t[3]; ragdoll::DevTarget(t)) {
         // dev_ragdoll_test: lobbed to land at its target in 0.9 s
@@ -132,6 +135,7 @@ bool VrTakeThrow(float* pos, float* vel) {
 enum Hold { kHoldGun, kHoldGrenade, kHoldEmpty };
 namespace {
 std::atomic<int> g_hold{kHoldGun};
+std::atomic<int> g_nade_hand{1};  // the hand holding the grenade (0 left: user 2026-12-09, taken at the left hip)
 // where the right grip takes a grenade (user): the right hip, and standing also a band across the front of the
 // waist under the headset; metres from the head in its yaw frame (right, forward, down). Crouched the hip is nearer
 // the head, and the band is off (no grenade taken by a crouch's hand at the knees)
@@ -151,6 +155,13 @@ bool AtWaist(const float* d, float yaw, bool crouched) {
                 down > kBandDown0 && down < kBandDown1;
     return hip || band;
 }
+// the left hip: the right one's mirror (not the band: the launchers' rounds are taken low in front by the left hand)
+bool AtLeftHip(const float* d, float yaw, bool crouched) {
+    float right = d[0] * std::cos(yaw) - d[2] * std::sin(yaw), fwd = -(d[0] * std::sin(yaw) + d[2] * std::cos(yaw));
+    float down = -d[1];
+    return -right > kHipRight0 && -right < kHipRight1 && fwd > kHipFwd0 && fwd < kHipFwd1 &&
+           down > (crouched ? kHipDownCrouch0 : kHipDown0) && down < (crouched ? kHipDownCrouch1 : kHipDown1);
+}
 bool AtShoulder(const float* d, float yaw) {
     float right = d[0] * std::cos(yaw) - d[2] * std::sin(yaw), back = d[0] * std::sin(yaw) + d[2] * std::cos(yaw);
     float e[3] = {right - kShoulderRight, back - kShoulderBack, d[1] - kShoulderUp};
@@ -162,6 +173,7 @@ bool AtShoulder(const float* d, float yaw) {
 // vr_reload.cpp)
 bool VrGunAway() { return xr::Active() && g_hold.load(std::memory_order_relaxed) != kHoldGun; }
 bool VrGrenadeInHand() { return g_hold.load(std::memory_order_relaxed) == kHoldGrenade; }
+int VrGrenadeHand() { return g_nade_hand.load(std::memory_order_relaxed); }
 
 // game thread, each pad poll (vr_body.cpp, before the right grip's own uses): the right grip at the waist takes a
 // grenade (the game has one: character +0x286), held while the grip is; let go, thrown; empty, a grip over the right
@@ -177,35 +189,52 @@ bool VrGrenadeZone(const xr::Hand& h, const float* head) {
 }
 bool VrCrouchedLast() { return g_crouched_last.load(std::memory_order_relaxed); }
 
-bool VrGrenadeGrip(bool grip, bool grip_was, const xr::Hand* right, const float* head, float yaw, bool crouched,
-                   input::Pad& pad) {
+bool VrOffHandBusy();  // vr_reload.cpp: the off hand at a reload
+bool VrMagInHand();
+bool VrLeftOnGun();    // vr_gun.cpp
+
+bool VrGrenadeGrip(bool grip, bool grip_was, const xr::Hand* right, const xr::Hand* left, const float* head, float yaw,
+                   bool crouched, input::Pad& pad) {
     g_crouched_last.store(crouched, std::memory_order_relaxed);
     bool press = grip && !grip_was;
+    // the left hand's grip (its button's level, the controller's own): pressed at the left hip, a grenade in it
+    static bool lgrip_was = false;
+    const bool lgrip = left && left->ok && left->grip >= 0.6f, lpress = lgrip && !lgrip_was;
+    lgrip_was = lgrip;
     float d[3] = {};
     if (right && right->ok)
         for (int i = 0; i < 3; i++) d[i] = right->pos[i] - head[i];
     int hold = g_hold.load();
     bool ours = false;
-    if (hold == kHoldGun && press && right && right->ok && AtWaist(d, yaw, crouched)) {
+    float dl[3] = {};
+    if (left && left->ok)
+        for (int i = 0; i < 3; i++) dl[i] = left->pos[i] - head[i];
+    const bool right_take = press && right && right->ok && AtWaist(d, yaw, crouched);
+    const bool left_take = !right_take && lpress && AtLeftHip(dl, yaw, crouched) && !VrOffHandBusy() &&
+                           !VrMagInHand() && !VrLeftOnGun();
+    if (hold == kHoldGun && (right_take || left_take)) {
         uint32_t me = R32(kWorld) ? R32(kWorld) + kWorldPlayer : 0;  // the player
         if (me && G<uint16_t>(me + 0x286) > 0) {
             g_hold = hold = kHoldGrenade;
-            xr::Pulse(1, 0.5f, 0.04f);
-            LOGR("vr grenade: taken at the waist (%u left), the gun away", G<uint16_t>(me + 0x286));
-            ours = true;
+            g_nade_hand = right_take ? 1 : 0;
+            xr::Pulse(right_take ? 1 : 0, 0.5f, 0.04f);
+            LOGR("vr grenade: taken at the %s (%u left), the gun away", right_take ? "waist" : "left hip",
+                 G<uint16_t>(me + 0x286));
+            ours = right_take;
         }
     } else if (hold == kHoldGrenade) {
+        const int nh = g_nade_hand.load();
         ours = true;
         float p[3], v[3];
-        if (VrHandWorld(1, p, v)) {
+        if (VrHandWorld(nh, p, v)) {
             std::lock_guard lock(g_samples_lock);
             int64_t now = NowMs();
             g_samples.push_back({now, {v[0], v[1], v[2]}});
             while (!g_samples.empty() && now - g_samples.front().ms > kPeakMs) g_samples.erase(g_samples.begin());
         }
-        if (!grip) {
+        if (nh == 1 ? !grip : !lgrip) {
             // thrown, and the gun's back in the hand at once (user: no second grenade can be thrown with it)
-            VrRequestThrow(1);
+            VrRequestThrow(nh);
             g_hold = hold = kHoldGun;
         }
     } else if (hold == kHoldEmpty) {

@@ -12,6 +12,12 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] M249: a pulled-out box on the floor has its rounds in it, none floating beside it (confirm)
+- [ ] Eyes in turns: the muzzle flash shows in both eyes while firing (confirm)
+- [ ] M249: grab the belt and move it a little: it lifts onto the tray on the game's own animation and is laid (confirm)
+- [ ] Magnum speed loader: held in the left hand the way the game's own reload holds it, the hand staying on the controller (confirm)
+- [ ] Grenade with the left hand: grip at the left hip takes one, drawn in the left palm, let go throws it; grenades leave the hand 35% faster (confirm)
+- [ ] Magnum: no fire animation, the gun and reticle still after every shot, one shot per pull; shotguns pump easier (confirm)
 - [ ] Ragdolls: bodies stay where they land (no slide along the floor); a shotgun kill throws the body back; a grenade throws bodies hard and they stop at walls (none through them) (confirm)
 - [ ] Onslaught (WIP): enemies come into view (from the side of their spawn point) and shoot at you, though some may still stand idle; the allies still fight too (being removed) (confirm)
 - [ ] Mission select: mission 1 picked opens MISSION MODE (STANDARD MISSION / ONSLAUGHT (WIP)); CO-OP's MODE row; Onslaught enemies come into view and fight (WIP) (confirm)

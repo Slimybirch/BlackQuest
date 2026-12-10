@@ -93,6 +93,7 @@ void VrTotestCardPass(bool on);   // the imgui frame being drawn is the card's
 bool VrStockShell();  // the extra mesh is the held shotgun's shell (drawn in the hand too)
 bool VrGrenadeInHand();  // vr_grenade.cpp: a hand grenade held (the extra mesh is it)
 int64_t VrThrownMs();    // vr_grenade.cpp: steady ms of the last throw (dev_drawdiff)
+int64_t VrShotMs();      // vr_gun.cpp: steady ms of the player's last shot
 bool VrM67World(const uint8_t*& verts, uint32_t& bytes, const uint16_t*& idx, uint32_t& count);  // vr_gun.cpp
 bool VrOwnTexture(int id, std::vector<uint8_t>& px, uint32_t& w, uint32_t& h);
 bool VrDropAkRounds(uint32_t id, const uint8_t*& verts, uint32_t& vbytes, const uint16_t*& idx, uint32_t& count);  // vr_gun.cpp  // vr_gun.cpp: 1 M67, 2 M433
@@ -5312,7 +5313,8 @@ void VulkanBackend::Present(const Surface& front) {
             // don't); both eyes drawn for a while after (stereo::AltEye)
             float n = float(frame_effect_);
             frame_effect_ = 0;
-            if (!theater && n > std::max(40.0f, 1.8f * effect_avg_ + 12.0f)) {
+            // (user 2026-12-09: explosions with the eyes in turns still looked crossed: a smaller burst counts)
+            if (!theater && n > std::max(15.0f, 1.3f * effect_avg_ + 6.0f)) {
                 int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                                   std::chrono::steady_clock::now().time_since_epoch()).count();
                 if (now - gpu::g_burst_ms.load(std::memory_order_relaxed) > 1500)
@@ -5523,9 +5525,13 @@ int AltEye() {
     {
         const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (now - gpu::g_shake_ms.load(std::memory_order_relaxed) < 1500) return -1;
+        // (both held 3 s, user 2026-12-09: the eyes still crossed at explosions)
+        if (now - gpu::g_shake_ms.load(std::memory_order_relaxed) < 3000) return -1;
         // (an explosion's effects: both eyes too, user 2026-12-08)
-        if (now - gpu::g_burst_ms.load(std::memory_order_relaxed) < 1500) return -1;
+        if (now - gpu::g_burst_ms.load(std::memory_order_relaxed) < 3000) return -1;
+        // (a shot's muzzle flash: a frame or two, drawn in one eye alone in turns, user 2026-12-09: it played weird.
+        // Both eyes while firing and a little after)
+        if (now - ::game::VrShotMs() < 400) return -1;
     }
     return g_alt_eye.load(std::memory_order_relaxed);
 }

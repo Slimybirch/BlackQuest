@@ -702,6 +702,11 @@ X86_FUNC(sub_001EEFD0) {
     // the rapid fire cheat: a shot's wait, its fire mode's +0x20, is that many times shorter
     uint32_t faster = std::clamp(game::Opt().rapid_fire, 1u, 4u);
     if (shot && me == Player() && wait > 0) wait /= float(faster);
+    // the walther semi-automatic (user 2026-12-09): no pause for its bolt after a shot, the next as quick as a pull
+    // (the magnum's too: a shot each trigger pull, user 2026-12-09)
+    if (const std::string hc = weapons::HeldCode();
+        shot && me == Player() && wait > 0.15f && (hc == "SNR" || hc == "SN5" || hc == "MGN" || hc == "MG5"))
+        wait = 0.15f;
     if (me == Player()) ThrowGrenade(ctx, base, me);
     if (shot && me == Player()) mode_shots++;
     if (shot && me == Player()) {
@@ -782,12 +787,19 @@ static void SkipInspection(uint32_t ac) {
     // the off hand couldn't take the gun till it was done, user 2026-12-09): run to its end
     // (not the launchers': their reload by hand rides where the game draws the off hand, user 2026-12-09: the
     // grenade launcher's broke)
-    const bool launcher = name.compare(0, 6, "FP_GL_") == 0 || name.compare(0, 7, "FP_RPG_") == 0;
+    // (nor the shotguns': the SPAS's hold changed after reloading, user 2026-12-09: their draw played as before)
+    const bool launcher = name.compare(0, 6, "FP_GL_") == 0 || name.compare(0, 7, "FP_RPG_") == 0 ||
+                          name.compare(0, 6, "FP_SG_") == 0 || name.compare(0, 5, "FP_RM") == 0;
     const bool draw = !launcher && name.size() > 7 && name.compare(0, 3, "FP_") == 0 &&
                       (name.compare(name.size() - 6, 6, "_S_102") == 0 || name.compare(name.size() - 6, 6, "_S_173") == 0);
     // the walther: every clip but its idle run to its end (user 2026-12-09: semi-automatic, no reload or bolt
     // animation, the gun and hand still)
-    const bool walther = name.compare(0, 6, "FP_SR_") == 0 && name.compare(name.size() - 6, 6, "_S_001") != 0;
+    // the magnum's too (its clips are FP_mgn_, lower case; _S_100 its fire clip moved the gun and the reticle,
+    // user 2026-12-09), all but its idle and its reload (_S_101)
+    const bool magnum = name.compare(0, 7, "FP_mgn_") == 0 && name.size() > 7 &&
+                        name.compare(name.size() - 6, 6, "_S_101") != 0;
+    const bool walther = (name.compare(0, 6, "FP_SR_") == 0 || magnum) && name.size() > 6 &&
+                         name.compare(name.size() - 6, 6, "_S_001") != 0;
     if (name == "FP_bns_S_126" || draw || walther) {
         uint32_t pl = R32(ac + kAnimClip);
         float total, t;

@@ -4044,3 +4044,54 @@ waves, then ENDLESS.md's lives and readout. Built, not run (no headset in this s
   only), every FP_SR_ clip but its idle run to its end (no reload or cocking animation), racked with the G36's grip.
   Launchers: their draw (S_102) no longer skipped (the grenade launcher's reload rides the game's drawn off hand:
   "GRL palms ... left 0.026 -0.776 -0.723" right after the skipped draw).
+- (user 2026-12-09 late) Explosions with the eyes in turns still looked crossed (log: "the eyes in turns", no "effect
+  burst" line): a burst is now over max(15, 1.3 avg + 6) effect draws (was 40, 1.8 avg + 12) and both eyes are drawn
+  3 s after a burst or a shake (was 1.5). The SPAS's hold changed after reloading: its draw had been skipped and its
+  game palms read mid-pose ("left 0.002 -0.655 -0.428"): the shotguns' draws (FP_SG_, FP_RM) play again, as the
+  launchers'.
+- (user 2026-12-09 late, a screenshot and video) Magnum: the hammer sat up at rest: the game's unturned hammer is
+  the cocked one, the learned "MGN:hammer" turn (43 deg) the down one: HammerCocked's amount inverted (down at rest,
+  up with the pull, down at the shot); every FP_MGN_ clip but the idle run to its end (its fire clip moved the
+  hammer and the gun, the reticle with it). M249: the held box's belt 5 cm along the left controller's forward (the
+  rounds sat behind the knuckles). Shotguns: the two hands' line at the pump's grab, in the gun hand's axes, is the
+  barrel's (g_sg_held): the grab no longer lifts the gun; the pump's stroke keeps its line as before.
+- (user 2026-12-09 late) M249 belt: held, it goes along the disc's poses by how near the hand has come to the
+  poses' last grip point (where the hand lays it), laid within 5 cm (the instant lay on a grab taken out). Walther:
+  every shot from the scope's eyepiece down its line (VrScopeAimPoint 0 and 100 m), no scatter, scope at the eye or
+  not (the 40 m point matched the reticle only at 40 m).
+- (user 2026-12-09 late) Walther and magnum: no kick at all on the gun in the hand (VrGunPose deg 0: the reticle
+  moved after a shot); the walther's cocking sound muted (kGunAudio's pull and release, as a bolt worked by hand)
+  and its wait after a shot at most 0.15 s (hooks.cpp: no bolt pause, semi-automatic).
+- (user 2026-12-09 late) Magnum: its clips are FP_mgn_ (lower case; the last build's FP_MGN_ matched nothing):
+  _S_001 idle, _S_102 draw, _S_050 after the draw, _S_100 fire (first seen 14 ms after the first shot), _S_103 put
+  away, _S_101 reload (as the HVY's). All but the idle and the reload are run to their end. Its held frame
+  (vr_gun.cpp) was taken 1.5 s after the first shot, which came before the 2 s wait, so it held the gun as the fire
+  clip left it ("moved for good"): the magnum's is taken once settled if it hasn't fired since it came. Its shot's
+  wait capped at 0.15 s as the walther's. Shotgun pump: kPumpStroke 7 to 5.5 cm, kPumpSpeed 0.5 to 0.35 m/s,
+  chambered forward under 40% (was 25%); the live-round guard (1.0 m/s) kept.
+- (user 2026-12-09 late) Grenades: the throw's gain (and its 40 m/s cap) x1.35. The left grip (xr::Hand.grip >= 0.6)
+  pressed at the left hip (AtLeftHip: the right hip's box mirrored; not the front band, the launchers' rounds are taken
+  low in front) takes one when the off hand isn't at a reload, holding a magazine or on the gun; the gun goes away as
+  with the right; let go, thrown from the left (VrRequestThrow(0)). g_nade_hand: the M67 on HandInCamera(0) turned
+  180 deg about the controller's up from the right's (spoon to the palm, +x), the fingers' wrap on that hand, and the
+  left grip kept from the game's white button while it's held.
+- (user 2026-12-09 late: by hand, but held as the game's animation holds it) The speed loader in the off hand is put
+  where the learned "MGN:mag" grip (the game's reload, the frame its palm was nearest the loader) has it against the
+  hand: the arms draw keeps the free hand's bone against the gun hand's K (g_free_left), VrHandMag places the loader
+  at K_left · that · rel_hand⁻¹, and LayGrip lays the fingers round it with the hand unmoved (it used to move the
+  hand onto our fist-placed loader). Logged "speed loader held as the game's reload holds it".
+- (user 2026-12-09 late, the log: the belt still dropped under the box with the carry by distance) M249 belt: once
+  grabbed and the hand moved 1.5 cm, it plays along the disc's poses (frames 95-110) at the clip's pace (0.5 s for the
+  whole lift), let go or not, and is laid at its end ("belt moved: the game's lift plays"); the hand rides it on the
+  game's "belt" grip while held. The distance carry is gone.
+- (user 2026-12-09 late: after a new box goes in, the rounds are drawn under it; not visible in the video) The 5 cm
+  push of the in-hand box's rounds taken out (a misread). M249Parts logs once a second while the belt's not laid
+  with no reload under way: the laid round's place as the poses move it, the box's middle and origin, all in the
+  root's mesh ("vr gun: M249 belt ... the tray's round drawn at"), to find where they go wrong.
+- (user 2026-12-09 late) The log after a box swap: the new box at its bind (origin unmoved), the belt's rounds 4.7 cm
+  under the tray at the box's mouth (the tray point 0 0.12 0.15 drawn at -0.009 0.073 0.150): frame 95 of the disc's
+  reload, where the game has them before its lift. Eyes in turns: a shot's muzzle flash (a frame or two) was drawn
+  in one eye; stereo::AltEye draws both for 400 ms after the player's last shot (game::VrShotMs).
+- (user 2026-12-09 late, video 21:25: the rounds under the gun) They were a dropped box's: VrDropBones put every bone
+  on the box's pose, so the belt's rounds (102..111) lay where the tray is from the box, apart from it on the floor.
+  Now an M249 drop's rounds take "btNNN" first pose against the box (in its mouth), collapsed when it has none.

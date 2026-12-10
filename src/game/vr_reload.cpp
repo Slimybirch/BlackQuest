@@ -252,7 +252,8 @@ constexpr float kPumpReach = 0.05f;
 // puts it in pump mode, the hand locked on the pump: a clear rock back toward the player, at least kPumpStroke and
 // at least kPumpSpeed (m/s along the barrel) at some point on the way, works it; forward again (back under a quarter
 // of the stroke) chambers and it's aiming again. A slower or shorter pull moves the pump but doesn't count
-constexpr float kPumpStroke = 0.07f, kPumpSpeed = 0.5f;
+// (user 2026-12-09: easier: 7 to 5.5 cm, 0.5 to 0.35 m/s, chambered back under 40% instead of 25%)
+constexpr float kPumpStroke = 0.055f, kPumpSpeed = 0.35f, kPumpShut = 0.4f;
 // (user 2026-12-04: after loading, the pump was slippery, too easy to move; the log had it opened on a live round
 // again and again, a shell thrown out each time) a pump nobody needs (the chamber live) starts only at a firmer rock,
 // and a locked-on pump doesn't move for the hand's first kPumpSlack back (its jitter while aiming)
@@ -1103,6 +1104,10 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
     static float cover_to = 0, belt_to = 1;  // where a part let go of goes
     static bool down = false, open = false;
     static int held = 0;
+    // the belt's lift playing (user 2026-12-09: the game's animation once it's grabbed and moved): from the box onto
+    // the tray along the disc's poses at the clip's own pace (frames 95-110, 0.5 s), let go or not
+    static bool playing = false;
+    constexpr float kBeltPlay = 0.5f, kBeltStart = 0.015f;
     static std::map<std::string, std::array<float, 2>> keep;  // each M249's cover and belt while put away
     static auto last = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
@@ -1115,7 +1120,7 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
         auto k = keep.find(code);
         cover = cover_to = k != keep.end() ? k->second[0] : 0.0f;
         belt = belt_to = k != keep.end() ? k->second[1] : 1.0f;
-        open = cover > kM249Open, down = cover >= 0.5f, held = 0;
+        open = cover > kM249Open, down = cover >= 0.5f, held = 0, playing = false;
     }
     {
         // a level's start: shut on a laid belt (its slides' waits are dropped then too: VrReloadTick)
@@ -1143,6 +1148,7 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
     if (state != 0 && poses) {
         belt = belt_to = 0;
         if (held == 2) held = 0;
+        playing = false;
     }
     const M249Line& cl = down ? dn : up;
     float pc[3], pb[3], dc = 1, db = 1;
@@ -1163,8 +1169,7 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
         // (the cover on the poses it's on mid-swing; at either end the ones for where it goes)
         if (held == 1 && (cover < 0.02f || cover > 0.98f)) down = cover >= 0.5f;
         u_from = held == 1 ? cover : belt;
-        // (user 2026-12-09: a grab of the belt lays it, nothing more to do with it)
-        if (held == 2) belt = belt_to = u_from = 0.98f;
+
         std::memcpy(from, hc, 12);
         took = true;
         xr::Pulse(0, 0.4f, 0.03f);
@@ -1173,7 +1178,7 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
     if (held && !grip) {
         // let go: the cover falls shut low or swings open the rest; a belt not laid falls back into the box
         if (held == 1) cover_to = cover < kM249Falls ? 0.0f : 1.0f;
-        if (held == 2) belt_to = belt >= 1 ? 1.0f : 0.0f;
+        if (held == 2 && !playing) belt_to = belt >= 1 ? 1.0f : 0.0f;
         held = 0;
     } else if (held) {
         const M249Line& l = held == 1 ? (down ? dn : up) : bt;
@@ -1183,8 +1188,12 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
         for (int i = 0; i < 3; i++) q[i] += (hc[i] - from[i]) * gain;
         const float u = LineNearest(l, q);
         if (held == 1) cover = cover_to = u;
-        else if (belt < 1) belt = belt_to = u;
+        else if (belt < 1 && !playing && Dist3(hc, from) > kBeltStart) {
+            playing = true;
+            LOGR("vr reload: %s belt moved: the game's lift plays (from %.2f)", code.c_str(), belt);
+        }
     }
+    if (playing) belt = belt_to = std::min(belt + dt / kBeltPlay, 0.98f);
     if (!held) {
         // a part let go of eases where it goes
         const float k = std::min(dt * 12, 1.0f);
@@ -1202,8 +1211,9 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
         TestEvent("m249_cover_open");
         LOGR("vr reload: %s top cover open, %u waiting", code.c_str(), g_pending);
     }
-    if (open && belt < 1 && belt >= 0.97f && held == 2) {
+    if (open && belt < 1 && belt >= 0.97f && (held == 2 || playing)) {
         belt = belt_to = 1;
+        playing = false;
         PlayNamedSound(code, "HvMgnLd0", 4428);  // (the box's load sound past its first 0.4 s: the reload's belt)
         xr::Pulse(0, 0.5f, 0.04f);
         xr::Pulse(1, 0.3f, 0.03f);
@@ -1334,7 +1344,9 @@ void VrReloadTick() {
     // a bolt or pump worked by hand: the game's own cocking after each shot isn't heard (ours plays with the hand)
     {
         auto au = kGunAudio.find(code);
-        bool mute = manual && it != kParts.end() && it->second.bolt && au != kGunAudio.end();
+        // (the walther too: semi-automatic, its cocking after a shot never heard, user 2026-12-09)
+        bool mute = manual && it != kParts.end() && (it->second.bolt || code == "SNR" || code == "SN5") &&
+                    au != kGunAudio.end();
         const GunSound& rel = mute ? au->second.sound[kRelease] : GunSound{};
         const GunSound& pull = mute ? au->second.sound[kPull] : GunSound{};
         sound::Mute(mute ? rel.len : 0, mute ? rel.rate : 0, 0);
@@ -2188,7 +2200,7 @@ void VrReloadTick() {
             TestEvent(tube ? "tube_open:" + code : "pump_open");
             LOGR("vr reload: %s pump open (waiting %u)", code.c_str(), g_pending);
         }
-        if (pump_counted && pull < 0.25f) {
+        if (pump_counted && pull < (tube ? 0.25f : kPumpShut)) {
             // forward again: chambered
             if (g_pending) clip = uint16_t(clip + g_pending), g_pending = 0;
             g_spent = clip == 0;
