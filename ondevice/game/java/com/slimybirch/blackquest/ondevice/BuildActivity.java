@@ -72,6 +72,12 @@ public class BuildActivity extends Activity {
         title.setText("BlackQuest");
         title.setTextSize(24);
         root.addView(title);
+        // (user 2026-12-09: the buttons were off the panel until it was resized: said first, and the whole panel scrolls)
+        TextView resize = new TextView(this);
+        resize.setText("RESIZE THIS WINDOW (drag its corner) or scroll to see every button");
+        resize.setTextSize(18);
+        resize.setTextColor(0xFFFFCC33);
+        root.addView(resize);
         // what's running, at the top where it's always in view (user 2026-12-04: below the rest it was off the panel's
         // bottom, no bar seen through a build or an update): the step, a thick bar and a light readout
         working = new LinearLayout(this);
@@ -139,10 +145,11 @@ public class BuildActivity extends Activity {
 
         // the rest of the panel: the update's notes, scrolled when long (user 2026-12-04: no build log shown here, the
         // bar, its count and time are enough; the log stays in files/logs)
+        // (the notes at their full height in the panel's own scroll, user 2026-12-09)
         scroll = new ScrollView(this);
-        scroll.addView(updateText);
-        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(root);
+        root.addView(updateText);
+        scroll.addView(root);
+        setContentView(scroll);
         handleIntent(getIntent(), true);
         registerInstallReceiver();
         // asked every launch: the button shows only when github has a newer release with an apk

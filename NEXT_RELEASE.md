@@ -1,0 +1,1 @@
+- Headset launcher: it says to resize its window, and the whole window scrolls, so every button can be reached
