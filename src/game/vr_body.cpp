@@ -127,6 +127,9 @@ bool VrMeleeHidden() { return NowMs() < g.melee_hide_until; }
 void VrToggleGunFingers();  // vr_gun.cpp
 
 bool VrMenuOverPlay(bool hints = false);
+bool CoopPageShown();  // options_menu.cpp: the title menu's CO-OP page is up
+std::atomic<bool> g_coop_below{false};
+bool VrCoopBelow() { return g_coop_below.load(std::memory_order_relaxed); }  // menu.cpp: the co-op panel under it
 extern std::atomic<int64_t> g_logic_ms;  // the weapons' logic last ran (below)
 // the head angles (radians) the player's camera was last built from, while in play, and kept while the game pauses over
 // it (user 2026-11-27: a hint's pause dropped the arms and the fore-grip: the hands lost the look and let go)
@@ -379,7 +382,12 @@ void VrPad(input::Pad& pad) {
         // VR settings in its options. The panel shows beside the pause menu, its cheats, and for the first launch's setup)
         // (user 2026-12-09: none on the main menu, but the first launch's setup there before the game, as at first,
         // and again when VR SETTINGS' FIRST LAUNCH SETUP asks)
-        bool show = paused || (title_menu && !Opt().vr_setup_done);
+        // (and under the title menu's CO-OP page, its keyboard, address and players: user 2026-12-09)
+        const bool coop_page = title_menu && page.rfind("OptionsMenuXbox", 0) == 0 && CoopPageShown();
+        g_coop_below.store(coop_page && Opt().vr_setup_done, std::memory_order_relaxed);
+        // (user 2026-12-09: on the right, where the VR settings window was, not under the menu)
+        xr::SetPanelBelow(false);
+        bool show = paused || (title_menu && !Opt().vr_setup_done) || coop_page;
         static bool shown = false;
         if (show != shown) LOGR("vr body: the settings panel %s (page \"%s\")", show ? "beside the menu" : "away", page.c_str()), shown = show;
         app::SetMenuOpen(show);

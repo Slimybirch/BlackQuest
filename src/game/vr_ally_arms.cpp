@@ -280,6 +280,21 @@ void PartnerArms(uint32_t ch, uint32_t pose, int player) {
                                                 v[0] * Z.x + v[1] * Z.y + v[2] * Z.z}; };
     int64_t now = NowMs();
     coop::PartnerScope scope(player);
+    // the hands from the partner's eye, set on the body's own eye (user 2026-12-09: the arms drew over the head
+    // holding the gun normally: the sender's camera stands higher over its feet than the body's head does, and the
+    // hands came from the feet). The body's eye: its head bone, 9 cm up and 9 cm ahead (model +y up, +z forward)
+    V shift{0, 0, 0};
+    {
+        float eye[3];
+        if (coop::PartnerEyeFromFeet(eye)) {
+            const V body_eye = Add(Row(bones + kHead * 64, 3), V{0, 0.09f, 0.09f});
+            shift = Sub(body_eye, model(eye));
+            static int told = 0;
+            if (told++ < 3)
+                LOGR("coop: the partner's eye %.2f m over its feet, the body's %.2f: its hands moved %.2f m up", double(model(eye).y),
+                     double(body_eye.y), double(shift.y));
+        }
+    }
     for (int hand = 0; hand < 2; hand++) {
         ArmState& st = g_arms[player][hand];
         float at[3], fw[3], u[3];
@@ -287,7 +302,7 @@ void PartnerArms(uint32_t ch, uint32_t pose, int player) {
             st.ok = false;  // the game's own pose for it
             continue;
         }
-        V grip = model(at), fwd = Norm(model(fw)), up = Norm(model(u));
+        V grip = Add(model(at), shift), fwd = Norm(model(fw)), up = Norm(model(u));
         float dt = st.ok ? float(std::min<int64_t>(now - st.at, 250)) : 0;
         if (st.ok) {
             float k = 1 - std::exp(-dt / kEaseMs);

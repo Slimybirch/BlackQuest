@@ -1050,6 +1050,10 @@ constexpr float kPanelBesideHud = 1.52f, kPanelBesideScreen = 4.8f;
 
 std::atomic<bool> g_last_theater{true};
 bool LastTheater() { return g_last_theater.load(std::memory_order_relaxed); }
+std::atomic<bool> g_panel_below{false};
+void SetPanelBelow(bool below) { g_panel_below.store(below, std::memory_order_relaxed); }
+// under the theater screen (user 2026-12-09: the co-op page's keyboard and players under the main menu)
+constexpr float kPanelBelowScreen = 2.6f, kPanelBelowGap = 0.05f;
 
 void SetTags(const float (*at)[3], const float* width, int n) {
     g_tag_count = std::max(0, std::min(n, int(kMaxTags)));
@@ -1275,6 +1279,12 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
     side.size = {kPanelBesideScreen, kPanelBesideScreen * kScreenH / kScreenW};
     if (panel && g_views_valid) {
         side.pose = PanelBeside(screen_at, kScreenMetres * 0.5f, kPanelBesideScreen);
+        if (g_panel_below.load(std::memory_order_relaxed)) {
+            // its top just under the screen's bottom, the same way, the same distance
+            side.size = {kPanelBelowScreen, kPanelBelowScreen * kScreenH / kScreenW};
+            side.pose = screen_at;
+            side.pose.position.y -= 0.5f * (kScreenMetres * kScreenH / kScreenW) + kPanelBelowGap + 0.5f * side.size.height;
+        }
         g_ui_pose = side.pose, g_ui_size = side.size;
     }
     {
@@ -1361,11 +1371,24 @@ void ApplyPad(int port, input::Pad& p) {
     // M203 fired as the rifle was: a finger resting on it while gripping)
     static bool lt = false;
     lt = c.trigger[0] > (lt ? 0.4f : 0.6f);
-    const uint8_t a[8] = {uint8_t(c.a ? 255 : 0), uint8_t(c.b ? 255 : 0), uint8_t(c.x ? 255 : 0),
+    // a click on the settings panel isn't the game's (user 2026-12-09: CHANGE YOUR NAME on the co-op panel started the
+    // mission, the trigger confirming the menu's own row too): A and the right trigger kept from the game while the
+    // pointer is on the panel, and till a press begun there is let go
+    static bool panel_press = false;
+    bool on_panel = false;
+    {
+        float pu, pv, pt;
+        bool th;
+        on_panel = PointerHit(c, pu, pv, pt, th) == 2;
+    }
+    if (on_panel && (c.a || c.trigger[1] > 0.5f)) panel_press = true;
+    if (!c.a && c.trigger[1] < 0.2f) panel_press = false;
+    const bool panel_click = on_panel || panel_press;
+    const uint8_t a[8] = {uint8_t(c.a && !panel_click ? 255 : 0), uint8_t(c.b ? 255 : 0), uint8_t(c.x ? 255 : 0),
                           uint8_t(y ? 255 : 0), analog(c.grip[1]),
                           analog(g_left_grip_taken.load(std::memory_order_relaxed) ? 0.0f : c.grip[0]),
                           analog(g_left_trigger_taken.load(std::memory_order_relaxed) || !lt ? 0.0f : 1.0f),
-                          analog(c.trigger[1])};
+                          analog(panel_click ? 0.0f : c.trigger[1])};
     for (int i = 0; i < 8; i++) p.analog[i] = std::max(p.analog[i], a[i]);
     if (start) p.buttons |= 1 << 4;
     if (back) p.buttons |= 1 << 5;

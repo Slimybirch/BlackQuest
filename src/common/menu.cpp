@@ -75,6 +75,8 @@ void SetStartupCheck(bool on);
 
 namespace game {
 void VrCoopTab(float em);  // vr_coop.cpp: the panel's CO-OP tab (phase 9)
+void VrCoopBelowPanel(float em);  // vr_coop.cpp: under the title menu's CO-OP page
+bool VrCoopBelow();               // vr_body.cpp: that page is up
 // vr_coop.cpp: the title menu's CO-OP page, a row's value (row: kCoopStatus on), acted on when step isn't 0
 void CoopRow(int row, int step, bool confirm, char (&text)[64]);
 bool VrSilencerGive();     // vr_silencer.cpp: a silencer laid on the ground ahead (the test button)
@@ -397,7 +399,6 @@ constexpr Row kCoopRows[] = {
     {Kind::Value, kCoopFind, "GAMES ON THIS WI-FI"},
     {Kind::Heading, -1, "YOU"},
     {Kind::Value, kCoopName, "YOUR NAME"},
-    {Kind::Value, kCoopKey, "KEYS"},
     {Kind::Value, kCoopPort, "PORT"},
 };
 // after a map is picked where ONSLAUGHT runs (user 2026-12-09: STANDARD MISSION or ONSLAUGHT), before its difficulty
@@ -1339,6 +1340,8 @@ void DrawPanel() {
     const bool open = ImGui::Begin("##settings", nullptr, kFlags);
     if (open && xr::Active() && !::game::Opt().vr_setup_done) {
         DrawSetup(em);  // the first launch's cards, until done or skipped
+    } else if (open && xr::Active() && game::VrCoopBelow()) {
+        game::VrCoopBelowPanel(em);
     } else if (open) {
         DrawTitle("CHEATS");  // (the VR settings are the game's options' pages now)
         // (a Quest: an update's notice, here since an Android dialog isn't seen in the headset)

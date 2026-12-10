@@ -1066,6 +1066,9 @@ std::atomic<float> g_m249_cover{0};     // the cover: 0 shut .. 1 open (its plac
 std::atomic<bool> g_m249_down{false};   // on its shutting poses (else its opening ones)
 std::atomic<float> g_m249_belt{1};      // the belt: 0 in the box .. 1 laid on the tray
 std::atomic<int> g_m249_held{0};        // the off hand on 1 the cover, 2 the belt, 0 neither
+std::atomic<bool> g_m249_wait{false};    // a belt laid in a box not yet fed (cover open or the handle not pulled)
+float g_m249_carry[3] = {};             // the belt carried: the hand's move since it took it (C; g_lock)
+constexpr float kM249Moved = 0.015f;    // the belt held and moved this far: laid
 struct M249Line {
     int n = 0;
     float p[24][3];
@@ -1107,7 +1110,7 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
     // the belt's lift playing (user 2026-12-09: the game's animation once it's grabbed and moved): from the box onto
     // the tray along the disc's poses at the clip's own pace (frames 95-110, 0.5 s), let go or not
     static bool playing = false;
-    constexpr float kBeltPlay = 0.5f, kBeltStart = 0.015f;
+
     static std::map<std::string, std::array<float, 2>> keep;  // each M249's cover and belt while put away
     static auto last = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
@@ -1175,10 +1178,11 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
         xr::Pulse(0, 0.4f, 0.03f);
         LOGR("vr reload: %s %s taken (cover %.2f, belt %.2f)", code.c_str(), held == 1 ? "top cover" : "belt", cover, belt);
     }
+    float carry[3] = {};
     if (held && !grip) {
         // let go: the cover falls shut low or swings open the rest; a belt not laid falls back into the box
         if (held == 1) cover_to = cover < kM249Falls ? 0.0f : 1.0f;
-        if (held == 2 && !playing) belt_to = belt >= 1 ? 1.0f : 0.0f;
+        if (held == 2 && !playing) belt = belt_to = belt >= 1 ? 1.0f : 0.0f;
         held = 0;
     } else if (held) {
         const M249Line& l = held == 1 ? (down ? dn : up) : bt;
@@ -1188,12 +1192,20 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
         for (int i = 0; i < 3; i++) q[i] += (hc[i] - from[i]) * gain;
         const float u = LineNearest(l, q);
         if (held == 1) cover = cover_to = u;
-        else if (belt < 1 && !playing && Dist3(hc, from) > kBeltStart) {
+        else if (belt < 1 && !playing && Dist3(hc, from) > kM249Moved) {
+            // (user 2026-12-10: the rounds stay where the game starts them while held; moved, they lie across the tray
+            // as the game's animation leaves them)
             playing = true;
-            LOGR("vr reload: %s belt moved: the game's lift plays (from %.2f)", code.c_str(), belt);
+            LOGR("vr reload: %s belt moved %.3f m: laid on the tray", code.c_str(), Dist3(hc, from));
         }
     }
-    if (playing) belt = belt_to = std::min(belt + dt / kBeltPlay, 0.98f);
+    if (playing) std::fill(carry, carry + 3, 0.0f);
+    {
+        std::lock_guard lock(g_lock);
+        std::memcpy(g_m249_carry, carry, sizeof carry);
+    }
+    // (user 2026-12-09: no lift drawn, its poses jumbled the rounds: moved, it's laid across the tray at once)
+    if (playing) belt = belt_to = 0.98f;
     if (!held) {
         // a part let go of eases where it goes
         const float k = std::min(dt * 12, 1.0f);
@@ -1233,6 +1245,8 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
     if (!open) down = false;
     if (open && cover >= 0.98f && !held) down = true;
     g_m249_cover = cover, g_m249_down = down, g_m249_belt = belt, g_m249_held = held;
+    // (user 2026-12-10: the game's own pose of an unfed gun's belt is far under it; ours on the tray till fed)
+    g_m249_wait = state == 0 && belt >= 1 && (open || (clip == 0 && g_pending > 0));
     return took;
 }
 // the rounds may go from the box into the gun: not an M249, or its cover shut on a laid belt
@@ -1247,6 +1261,11 @@ float VrM249Cover(bool& down) {
 }
 float VrM249Belt() { return g_m249_belt.load(std::memory_order_relaxed); }
 int VrM249Held() { return g_m249_held.load(std::memory_order_relaxed); }
+bool VrM249Waiting() { return g_m249_wait.load(std::memory_order_relaxed); }
+void VrM249Carry(float* c) {
+    std::lock_guard lock(g_lock);
+    std::memcpy(c, g_m249_carry, sizeof g_m249_carry);
+}
 // render thread: the grip points along the cover's opening (0) and shutting (1) poses and the belt's (2), in C
 void VrM249At(int which, const float* pts, int n) {
     if (which < 0 || which > 2) return;

@@ -967,6 +967,14 @@ bool PartnerHand(int hand, float at[3], float fwd[3], float up[3]) {
         if (!std::isfinite(at[i]) || !std::isfinite(fwd[i]) || !std::isfinite(up[i]) || std::fabs(at[i]) > 3) return false;
     return true;
 }
+// blackquest: the partner's eye from its feet (its camera's place minus player+0xA0, as its hands are sent)
+bool PartnerEyeFromFeet(float out[3]) {
+    if (!g_remote.in_level) return false;
+    for (int i = 0; i < 3; i++) out[i] = g_remote.view[kRowEye][i] - g_remote.feet[i];
+    for (int i = 0; i < 3; i++)
+        if (!std::isfinite(out[i]) || std::fabs(out[i]) > 3) return false;
+    return true;
+}
 void PartnerMotion(float direction[3], float& speed) {
     std::memcpy(direction, g_remote.move, sizeof g_remote.move);
     speed = g_remote.in_level && NowMs() - CurrentParticipant().state_at <= 500 ? g_remote.speed : 0;

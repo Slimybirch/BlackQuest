@@ -4095,3 +4095,44 @@ waves, then ENDLESS.md's lives and readout. Built, not run (no headset in this s
 - (user 2026-12-09 late, video 21:25: the rounds under the gun) They were a dropped box's: VrDropBones put every bone
   on the box's pose, so the belt's rounds (102..111) lay where the tray is from the box, apart from it on the floor.
   Now an M249 drop's rounds take "btNNN" first pose against the box (in its mouth), collapsed when it has none.
+- (user 2026-12-09 late) M249: the drop's copy holds only the belt's rounds (175 triangles; the box is in another part
+  of the mesh), so they fell to the floor alone: an M249 drop's rounds are collapsed, never drawn. Co-op partner's
+  arms over its head: the hands come from the sender's feet, and its camera stands higher over its feet than the
+  body's head: PartnerArms now moves the hands by the body's eye (head bone +9 cm up, +9 cm ahead) minus the
+  partner's eye (coop::PartnerEyeFromFeet: its view's eye row minus its feet), logged "the partner's eye ... its hands
+  moved". Co-op page: while the title menu's options page is CO-OP (options_menu.cpp CoopPageShown, mode 7), the
+  panel shows under the theater screen (xr::SetPanelBelow: 2.6 m wide, 5 cm under it) with VrCoopBelowPanel: two
+  columns, your address with COPY (and the Wi-Fi one), the join address on a pointer keyboard, DELETE, CLEAR,
+  PASTE, CONNECT; the players; five lines of how to connect.
+- (user 2026-12-09 late: in a new box the rounds, and the hand on them, sat ~6 inches under the gun, the lift right but
+  low) M249Parts raises the belt's rounds and their grip line along the root's up by 15 cm at the lift's start,
+  (1 - u) of it along the way, none laid (kBeltRaise; the tray's place unchanged). Empirical: the cause (the box
+  bone's place in this draw against the game's at frame 95) not found.
+- (user 2026-12-09 late, after the raise: the start right, but moved they went lower) The raise faded with the lift,
+  so they sank as it played: kBeltRaise now the same the whole lift (rounds and grip line); laid, the game's pose.
+- (user 2026-12-09 late, video 23:53: raised, the rounds floated over the gun, jumbled) The raise and the lift's
+  middle poses gone: the belt's rounds stay on "btNNN" first pose (the box's opening) till laid; grabbed and moved
+  1.5 cm, it's laid at once (the game's pose across the tray, the bottom round at the box). The co-op panel back
+  beside the menu, where the VR settings were (xr::SetPanelBelow(false); the below placement kept, unused).
+- (user 2026-12-10) Co-op: the game menu's KEYS row removed (no key press ever reached it: the logs), its YOUR NAME
+  and JOIN ADDRESS rows only show; the panel's keyboard types the name too (CHANGE YOUR NAME, SAVE NAME, logged
+  "name changed ... (the panel)"); the saved address loaded once (CLEAR refilled it); the instructions say the menu
+  is to the left. M249: no pose from the disc on a new box's belt: the game's own place, moved 2.54 cm toward the
+  gun's right (the root's -x), till laid (then the game's), its grab point there.
+- (user 2026-12-10: start where the game puts it, moved over the tray only by the hand) The belt's rounds on "btNNN"
+  first pose (the box) at the start; held, carried by the hand's move since it took them (VrM249Carry, C, drawn
+  through D), the hand's grip riding them; within kM249Lay 6 cm of the laid grip point (the line's last), laid;
+  let go before, back on the box. The inch-right shift and the auto-lay on a move gone.
+- (user 2026-12-10) Co-op panel: CHANGE NAME started the mission: the right trigger is the menus' confirm too, so
+  the panel's click confirmed the game menu's START MISSION row ("menus: co-op START MISSION" 4 s after the panel
+  opened). xr.cpp's pad: A and the right trigger kept from the game while the pointer's on the panel, and till a
+  press begun there is let go. The name and the join address each CHANGE on their own (a copy typed, SAVE
+  writes it: the name to coop_nickname, which the game menu's YOUR NAME row shows; the address to coop_host),
+  CANCEL, PASTE, CONNECT. M249: the belt's rounds stay on the disc's first pose while held (no carry); moved
+  1.5 cm, laid (the game's pose); the hand no longer laid on the belt (it was pulled onto the rounds).
+
+- 2026-12-10, M249 belt under the gun, the cause: once laid (belt 1) M249Parts left 102/105/108/111 to the game, and the
+  game's own pose of an unfed gun (clip 0, rounds pending, or the cover up) puts them far under it (the last video: on
+  the tray at the grab, under the trigger guard from the move till the handle). Now g_m249_wait (vr_reload.cpp: box in,
+  belt laid, cover open or clip 0 with rounds pending) keeps them on the disc's last pose (identity from the box: the
+  tray) till fed; logged once a second with where the game had them ("belt laid, not fed").

@@ -71,6 +71,8 @@ float VrMagnumHammer();  // vr_body.cpp: the magnum's hammer, 0 down .. 1 cocked
 float VrM249Cover(bool& down);  // vr_reload.cpp: the M249's top cover, 0 shut .. 1 open, on its shutting poses or not
 float VrM249Belt();             // its belt, 0 in the box .. 1 laid on the tray
 int VrM249Held();               // the off hand on 1 the cover, 2 the belt, 0 neither
+bool VrM249Waiting();             // vr_reload.cpp: a laid belt not yet fed
+void VrM249Carry(float* c);      // the belt carried: the hand's move since it took it (C)
 void VrM249At(int which, const float* pts, int n);  // their grip points along their poses (C)
 bool VrSlideHeld();
 float VrMagOutSeconds();
@@ -1403,8 +1405,9 @@ bool M249Grip(float (*c)[4], const Aff& Dinv, const std::string& code) {
     if (GripCode(code) != "HVY" || !held) return false;
     bool down;
     VrM249Cover(down);
-    return held == 1 ? LayGrip(c, Dinv, code, down ? "coverdn" : "cover", g_drawn_cover)
-                     : LayGrip(c, Dinv, code, "belt", g_drawn_belt);
+    // (not the belt's: the hand pulled onto its rounds at the box dragged it under the gun, user 2026-12-10; the
+    // rounds stay put and lie on the tray once it moves)
+    return held == 1 && LayGrip(c, Dinv, code, down ? "coverdn" : "cover", g_drawn_cover);
 }
 
 // a shell pinched (user 2026-12-04, the game's loading picture: the thumb's pad pressed on the shell, against the
@@ -4489,7 +4492,10 @@ bool VrDropBones(uint32_t id, float yaw, float pitch, const float* frame, float 
             const RackGrip* g = FindGrip(d->code, ("bt" + std::to_string(kM249Rounds[k])).c_str());
             Aff gone{};
             for (int i = 0; i < 3; i++) gone.m[i * 4 + 3] = b.m[i * 4 + 3];
-            SetBone(c, kM249Rounds[k], g && d->rounds > 0 ? Compose(b, g->rel[0]) : gone);
+            // (user 2026-12-09 again: the drop's copy has the rounds alone, 175 triangles, its box is in another part
+            // of the mesh: they fell to the floor by themselves. Never drawn in a drop)
+            (void)g;
+            SetBone(c, kM249Rounds[k], gone);
         }
     // (an AK's rounds sunk into the dropped magazine as into a held one: user 2026-12-07)
     if (IsAk(d->code)) {
@@ -5863,8 +5869,38 @@ void M249Parts(float yaw, float pitch, const float* frame, float (*c)[4], uint32
     for (int k = 0; k < 4; k++) rounds[k] = FindGrip(code, ("bt" + std::to_string(kM249Rounds[k])).c_str());
     if (!rounds[0] || !rounds[1] || !rounds[2] || !rounds[3]) return;
     const float belt = VrM249Belt();
+    // (user 2026-12-10: on the box where the game puts them at the start, the disc's first pose; held, carried with
+    // the hand, its grip point with them, from the gun's left over the tray, where they're laid: VrM249Carry, the hand's
+    // move since it took them, in C)
+    Aff carry = kIdentityAff;
+    {
+        float mv[3];
+        VrM249Carry(mv);
+        for (int i = 0; i < 3; i++) carry.m[i * 4 + 3] = mv[i];
+        carry = Compose(Inverse(D), Compose(carry, D));
+    }
+    const bool waiting = belt >= 1 && VrM249Waiting() && VrMagState() == 0;
+    {
+        // (where the game itself has them while waiting: logged before ours replaces it)
+        static int64_t told = 0;
+        if (pair && waiting && SteadyMs() - told > 1000) {
+            told = SteadyMs();
+            const Aff root_inv = Inverse(Bone(c, kM249Root));
+            const float tray[3] = {0.0f, 0.12f, 0.15f};
+            float r[3];
+            Apply(Compose(root_inv, Bone(c, kM249Rounds[0])), tray, r);
+            LOGR("vr gun: M249 belt laid, not fed: the game's tray round at %.3f %.3f %.3f, ours on the tray", r[0], r[1],
+                 r[2]);
+        }
+    }
     if (belt < 1)
-        for (int k = 0; k < 4; k++) SetBone(c, kM249Rounds[k], Compose(Bone(c, kM249Box), CurveAt(*rounds[k], belt)));
+        for (int k = 0; k < 4; k++)
+            SetBone(c, kM249Rounds[k], Compose(carry, Compose(Bone(c, kM249Box), rounds[k]->rel[0])));
+    else if (waiting)
+        // (user 2026-12-10: laid and not fed yet, the game's unfed pose put them under the gun: the disc's last pose,
+        // laid on the tray, from the box, till the handle feeds them and the game's own takes over)
+        for (int k = 0; k < 4; k++)
+            SetBone(c, kM249Rounds[k], Compose(Bone(c, kM249Box), rounds[k]->rel[rounds[k]->n - 1]));
     {
         // (user 2026-12-09: after a new box went in the rounds were drawn under it; where they are, in the root's mesh
         // (y up, z back): the laid round (the bind) as each pose moves it, the box's middle, the box's move from its bind)
@@ -5889,6 +5925,7 @@ void M249Parts(float yaw, float pitch, const float* frame, float (*c)[4], uint32
     for (int k = 0; k < 4 && pair; k++)
         if (kM249Rounds[k] == row && palm_on(bg, p)) {
             NoteDrawn(g_drawn_belt, Compose(D, Bone(c, row)));
+            // (the grab point at the start, and the last where it's laid)
             for (int f = 0; f < rounds[k]->n; f++)
                 Apply(Compose(D, Compose(Bone(c, kM249Box), rounds[k]->rel[f])), p, pts[f]);
             VrM249At(2, &pts[0][0], rounds[k]->n);

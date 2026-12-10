@@ -1,0 +1,3 @@
+- Co-op page: a panel beside the menu with your address and COPY, CHANGE NAME and CHANGE ADDRESS each on a keyboard, PASTE and CONNECT (its clicks never reach the game's menu), the players connected and how to connect
+- Co-op: a partner's arms placed from their eyes, no longer over their head
+- M249: a new box's belt stays where the game starts it while grabbed, and lies across the tray once moved and stays there until the handle is pulled (it had been drawn under the gun), and a pulled-out box's no longer fall to the floor

@@ -87,6 +87,7 @@ bool PartnerWeapon(uint32_t& lo, uint32_t& hi);  // blackquest: the gun in the p
 // blackquest: a VR partner's real hand (0 left): its grip from the partner's feet (world axes, metres), its
 // controller's pointing way and top in the world; false for a flat partner, or one not heard from of late
 bool PartnerHand(int hand, float at[3], float fwd[3], float up[3]);
+bool PartnerEyeFromFeet(float out[3]);  // blackquest: its camera's place from its feet (world axes)
 // the partner's current unit in this level (-1 not in it), its next one activated, the unit its advance waits for
 int PartnerUnit(int* next_active, int* waiting);
 bool PartnerDown();  // the partner is dead in this level, waiting for the team's checkpoint

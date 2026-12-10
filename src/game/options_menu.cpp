@@ -741,6 +741,8 @@ namespace game {
 void OpenCredits(const char* title_page) { g_credits_back = title_page, g_title_mode = kCreditsMode; }
 // the title menu's CO-OP (7) or CHEATS (8): the options page loads as it, back to that title menu
 void OpenTitlePage(const char* title_page, int mode) { g_credits_back = title_page, g_title_mode = mode; }
+// the options page is the title menu's CO-OP now (vr_body.cpp: the co-op panel under the menu)
+bool CoopPageShown() { return g_page.mode == 7 && !g_page.failed; }
 
 // mouse.cpp: a key binding takes the next click
 bool OptionsCapturing() { return g_page.capture != 0; }

@@ -12,6 +12,9 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] Co-op page: the panel beside the menu shows your address with COPY, CHANGE NAME and CHANGE ADDRESS each on the keyboard with SAVE, no click on it starting the mission, PASTE, CONNECT, the players and the instructions (confirm)
+- [ ] Co-op: the partner's arms at their chest holding a gun normally, not over their head (confirm)
+- [x] M249: no rounds on the floor after pulling a box; in a new box the belt stays where the game starts it while grabbed, moved it lies across the tray and stays there (not under the gun) till the cover's shut and the handle pulled (confirm)
 - [ ] M249: a pulled-out box on the floor has its rounds in it, none floating beside it (confirm)
 - [ ] Eyes in turns: the muzzle flash shows in both eyes while firing (confirm)
 - [ ] M249: grab the belt and move it a little: it lifts onto the tray on the game's own animation and is laid (confirm)

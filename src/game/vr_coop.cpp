@@ -117,6 +117,11 @@ bool SplitAddress(const std::string& text, std::string& host, uint16_t& port) {
 }
 
 bool Wide(const char* label, float w) { return ImGui::Button(label, ImVec2(w, 0)); }
+// the last address joined, once (an emptied field stays empty: CLEAR refilled it, user 2026-12-09)
+void LoadAddress() {
+    static bool loaded = false;
+    if (!loaded) loaded = true, g_address = Opt().coop_host;
+}
 
 // a pad of keys in rows; returns the key pressed, 0 none
 char Pad(const char* const* rows, int count, float em) {
@@ -173,19 +178,15 @@ void CoopRow(int row, int step, bool confirm, char (&text)[64]) {
                            std::chrono::steady_clock::now().time_since_epoch()).count());
     };
     coop::Session s = coop::GetSession();
-    if (g_address.empty()) g_address = Opt().coop_host;
+    LoadAddress();
     const bool hosting = s.running && s.role == coop::Role::Host, joined = (s.running || s.pending) && !hosting;
     auto put = [&](const std::string& v) { std::snprintf(text, sizeof(text), "%s", v.c_str()); };
     switch (row) {
         case 0:  // STATUS
             put(s.error.empty() ? s.status : s.error);
             break;
-        case 1:  // YOUR NAME
-            if (step) {
-                if (g_pad == 2) coop::RequestNickname(g_name_edit), g_pad = 0;
-                else g_name_edit = s.nickname == "Player" ? "" : s.nickname, g_pad = 2, key = 0;
-            }
-            put(g_pad == 2 ? g_name_edit + "_" : s.nickname);
+        case 1:  // YOUR NAME (typed on the panel's keyboard beside the menu: user 2026-12-09, KEYS here didn't work)
+            put(s.nickname);
             break;
         case 2:  // KEYS
             if (step && !g_pad) g_pad = 1;  // (nothing being edited: the address)
@@ -229,9 +230,8 @@ void CoopRow(int row, int step, bool confirm, char (&text)[64]) {
             put(!hosting ? "-" : share.empty() ? "FINDING..." : now_ms() - copied_ms < 1500 ? "COPIED" : share);
             break;
         }
-        case 5:  // JOIN ADDRESS: A starts or ends typing it with KEYS
-            if (step) g_pad = g_pad == 1 ? 0 : 1, key = 26;
-            put(g_address.empty() && g_pad != 1 ? "-" : g_address + (g_pad == 1 ? "_" : ""));
+        case 5:  // JOIN ADDRESS (typed on the panel's keyboard beside the menu)
+            put(g_address.empty() ? "-" : g_address);
             break;
         case 6:  // PASTE ADDRESS
             if (step) {
@@ -368,10 +368,157 @@ void CoopMenuTick(X86Context& ctx, uint32_t ui, uint32_t root, const char* page,
     }
 }
 
+// under the title menu's CO-OP page (user 2026-12-09: a keyboard under the main menu for addresses, a copy button for
+// the address to share, the players connected; two columns, short instructions at the bottom). Left: your address
+// and COPY, the join address on a keyboard the pointer types on, PASTE, CONNECT. Right: the players, then how to
+// connect
+void VrCoopBelowPanel(float em) {
+    coop::Session s = coop::GetSession();
+    LoadAddress();
+    const bool hosting = s.running && s.role == coop::Role::Host, in_game = s.running || s.pending;
+    static int64_t copied_ms = 0;
+    static int editing = 0;  // the keyboard on: 1 the name, 2 the join address
+    static std::string edit;  // what's being typed
+    const int64_t now = int64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch()).count());
+    const ImVec4 gold(1.0f, 0.85f, 0.3f, 1.0f), dim(0.65f, 0.7f, 0.72f, 1.0f);
+    ImGui::TextColored(ImVec4(0.6f, 0.9f, 1.0f, 1.0f), "CO-OP   %s", s.error.empty() ? s.status.c_str() : s.error.c_str());
+    ImGui::Separator();
+    if (!ImGui::BeginTable("##coopcols", 2, ImGuiTableFlags_BordersInnerV)) return;
+    ImGui::TableSetupColumn("##l", ImGuiTableColumnFlags_WidthStretch, 1.15f);
+    ImGui::TableSetupColumn("##r", ImGuiTableColumnFlags_WidthStretch, 0.85f);
+    ImGui::TableNextColumn();
+    {
+        const float w = ImGui::GetContentRegionAvail().x;
+        // your address, to send to the others
+        std::string pub;
+        {
+            std::lock_guard lock(g_lock);
+            pub = g_public;
+        }
+        if (hosting && pub.empty() && !g_asking) AskPublicAddress();
+        const std::string lan = LocalAddress(), port = std::to_string(hosting ? s.port : Opt().coop_port);
+        const std::string share = hosting && !pub.empty() ? pub + ":" + port : "";
+        ImGui::TextUnformatted("YOUR ADDRESS");
+        ImGui::TextColored(gold, "%s", !hosting ? "(start hosting to get it)" : share.empty() ? "(finding it...)" : share.c_str());
+        ImGui::BeginDisabled(share.empty());
+        if (ImGui::Button(now - copied_ms < 1500 ? "COPIED##share" : "COPY##share", ImVec2(w * 0.48f, em * 2)))
+            SDL_SetClipboardText(share.c_str()), copied_ms = now;
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("COPY WI-FI ADDRESS##lan", ImVec2(w * 0.5f, em * 2)) && !lan.empty())
+            SDL_SetClipboardText((lan + ":" + port).c_str()), copied_ms = now;
+        ImGui::TextColored(dim, "same Wi-Fi: %s:%s", lan.empty() ? "-" : lan.c_str(), port.c_str());
+        ImGui::Separator();
+        // the name and the join address, each changed on its own (user 2026-12-10): CHANGE opens the keyboard on a
+        // copy of it, SAVE writes it (the name to the options and the game's menu's YOUR NAME row), CANCEL leaves it
+        const float bw = (w - 8) / 3;
+        auto open = [&](int which) {
+            editing = which;
+            edit = which == 1 ? (s.nickname == "Player" ? std::string() : s.nickname) : g_address;
+        };
+        ImGui::TextUnformatted("YOUR NAME");
+        ImGui::TextColored(gold, "%s", editing == 1 ? (edit + "_").c_str() : s.nickname.c_str());
+        if (ImGui::Button(editing == 1 ? "CANCEL##nm" : "CHANGE NAME##nm", ImVec2(bw, em * 2)))
+            editing == 1 ? (void)(editing = 0) : open(1);
+        ImGui::Separator();
+        ImGui::TextUnformatted("JOIN ADDRESS");
+        ImGui::TextColored(gold, "%s", editing == 2 ? (edit + "_").c_str() : g_address.empty() ? "-" : g_address.c_str());
+        if (ImGui::Button(editing == 2 ? "CANCEL##ad" : "CHANGE ADDRESS##ad", ImVec2(bw, em * 2)))
+            editing == 2 ? (void)(editing = 0) : open(2);
+        ImGui::SameLine(0, 4);
+        if (ImGui::Button("PASTE##ad", ImVec2(bw, em * 2))) {
+            if (char* clip = SDL_GetClipboardText()) {
+                std::string got;
+                for (const char* c = clip; *c && got.size() < 40; c++)
+                    if (std::isalnum(uint8_t(*c)) || *c == '.' || *c == ':' || *c == '-') got += *c;
+                SDL_free(clip);
+                if (editing == 2) edit = got;
+                else g_address = got;
+            }
+        }
+        ImGui::SameLine(0, 4);
+        std::string host;
+        uint16_t jport = 0;
+        const bool ok = SplitAddress(g_address, host, jport);
+        ImGui::BeginDisabled(!ok || in_game || editing);
+        if (ImGui::Button("CONNECT##ad", ImVec2(bw, em * 2))) {
+            {
+                std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+                Opt().coop_host = g_address;
+                app::Save();
+            }
+            g_pad = 0;
+            LOGR("coop: CONNECT to %s (the panel)", g_address.c_str());
+            coop::RequestStart(coop::Role::Join, host, jport);
+        }
+        ImGui::EndDisabled();
+        if (editing) {
+            ImGui::Separator();
+            const bool naming = editing == 1;
+            const size_t most = naming ? size_t(coop::kNicknameCharacters) : size_t(40);
+            static const char* const kRows[] = {"1234567890", "qwertyuiop", "asdfghjkl:", "zxcvbnm.-"};
+            const float key = std::min(w / 10.4f, em * 2.6f);
+            for (int r = 0; r < 4; r++) {
+                for (const char* k = kRows[r]; *k; k++) {
+                    char label[16];
+                    std::snprintf(label, sizeof label, "%c##ck%d", char(std::toupper(uint8_t(*k))), r * 16 + int(k - kRows[r]));
+                    if (k != kRows[r]) ImGui::SameLine(0, 2);
+                    if (ImGui::Button(label, ImVec2(key, em * 2)) && edit.size() < most)
+                        edit += naming ? char(std::toupper(uint8_t(*k))) : *k;
+                }
+            }
+            if (ImGui::Button("DELETE##ck", ImVec2(bw, em * 2)) && !edit.empty()) edit.pop_back();
+            ImGui::SameLine(0, 4);
+            if (ImGui::Button("CLEAR##ck", ImVec2(bw, em * 2))) edit.clear();
+            ImGui::SameLine(0, 4);
+            ImGui::BeginDisabled(naming && edit.empty());
+            if (ImGui::Button(naming ? "SAVE NAME##ck" : "SAVE ADDRESS##ck", ImVec2(bw, em * 2))) {
+                if (naming) {
+                    coop::RequestNickname(edit);
+                    LOGR("coop: name changed to %s (the panel)", edit.c_str());
+                } else {
+                    g_address = edit;
+                    std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+                    Opt().coop_host = g_address;
+                    app::Save();
+                    LOGR("coop: join address set to %s (the panel)", g_address.c_str());
+                }
+                editing = 0;
+            }
+            ImGui::EndDisabled();
+        }
+    }
+    ImGui::TableNextColumn();
+    {
+        ImGui::Text("PLAYERS  %d / %d", in_game ? s.players : 0, s.capacity);
+        if (!in_game) ImGui::TextColored(dim, "not connected");
+        for (const auto& m : s.members) {
+            if (!in_game) break;
+            std::string line = m.nickname;
+            if (m.host) line += "  (HOST)";
+            if (m.local) line += "  (YOU)";
+            ImGui::BulletText("%s", line.c_str());
+        }
+        if (in_game && ImGui::Button("SAVE LOGS (ALL PLAYERS)")) coop::SaveAllLogs();
+        ImGui::Separator();
+        ImGui::TextUnformatted("HOW TO CONNECT");
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(dim, "1. One player hosts: HOST in the menu to the left, then COPY and send the address to the others.");
+        ImGui::TextColored(dim, "2. The others type or PASTE it under JOIN ADDRESS and press CONNECT.");
+        ImGui::TextColored(dim, "3. Same Wi-Fi: use the Wi-Fi address, or GAMES ON THIS WI-FI in the menu to the left.");
+        ImGui::TextColored(dim, "4. Over the internet the host forwards UDP port %u on the router to the host's headset.",
+                           unsigned(Opt().coop_port));
+        ImGui::TextColored(dim, "5. The host picks the mission and starts it; everyone follows.");
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::EndTable();
+}
+
 void VrCoopTab(float em) {
     coop::Session s = coop::GetSession();
     const float w = ImGui::GetContentRegionAvail().x;
-    if (g_address.empty()) g_address = Opt().coop_host;
+    LoadAddress();
     ImGui::TextColored(ImVec4(0.6f, 0.9f, 1.0f, 1.0f), "%s", s.status.c_str());
     if (!s.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", s.error.c_str());
     ImGui::Separator();
