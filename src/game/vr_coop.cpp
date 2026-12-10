@@ -10,7 +10,11 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <chrono>
+#include <iterator>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -24,8 +28,15 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "game/coop.h"
+#include "game/flash.h"
+#include "game/layout.h"
+#include "game/onslaught.h"
+#include "xdk/hle.h"
+
+using namespace kernel;
 
 namespace game {
+void OpenTitlePage(const char* title_page, int mode);  // options_menu.cpp
 namespace {
 
 std::mutex g_lock;
@@ -134,6 +145,228 @@ void DrawPlayers(const coop::Session& s) {
 }
 
 }  // namespace
+
+// the co-op page's mission: the game's 8 missions (0x288648 maps them to level ids; each level's name is the
+// strings file's FE_LEVELNAME<level>, read from the disc), its difficulty, and what the page asked of the game thread
+constexpr int8_t kMissionLevel[8] = {0, 1, 5, 3, 4, 6, 7, 8};
+constexpr const char* kMissionName[8] = {"VEBLENSK CITY STREET", "TRENESKA BORDER CROSSING", "NASZRAN TOWN",
+                                         "NASZRAN FOUNDRY",      "TIVLIZ ASYLUM",            "VRATSKA DOCKYARD",
+                                         "GRAZNEI BRIDGE",       "SPETRINIV GULAG"};
+constexpr const char* kDifficultyName[4] = {"EASY", "NORMAL", "HARD", "BLACK OPS"};
+std::atomic<int> g_mission{0}, g_difficulty{1};
+std::atomic<int> g_ask{0};          // 1 the game's mission select, 2 start the mission, 3 on to Difficulty
+std::atomic<bool> g_onslaught{false};  // CO-OP's MODE
+std::atomic<bool> g_picking{false};  // the mission select opened from here: its pick comes back, not started
+
+// the title menu's CO-OP page (user 2026-12-09: the panel's functions in the game's own menu, its font and colours,
+// every row selectable): a row's value, acted on when stepped. KEYS is the keyboard: left and right pick a key, A types
+// it into the field being edited (YOUR NAME or JOIN ADDRESS, A on either starts and ends its editing)
+void CoopRow(int row, int step, bool confirm, char (&text)[64]) {
+    static const char* const kKeys[] = {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
+                                        "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5",
+                                        "6", "7", "8", "9", ".", ":", "-", "DELETE", "DONE"};
+    constexpr int kKeyCount = int(std::size(kKeys));
+    static int key = 0, server = 0;
+    static int64_t copied_ms = 0;
+    auto now_ms = [] {
+        return int64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch()).count());
+    };
+    coop::Session s = coop::GetSession();
+    if (g_address.empty()) g_address = Opt().coop_host;
+    const bool hosting = s.running && s.role == coop::Role::Host, joined = (s.running || s.pending) && !hosting;
+    auto put = [&](const std::string& v) { std::snprintf(text, sizeof(text), "%s", v.c_str()); };
+    switch (row) {
+        case 0:  // STATUS
+            put(s.error.empty() ? s.status : s.error);
+            break;
+        case 1:  // YOUR NAME
+            if (step) {
+                if (g_pad == 2) coop::RequestNickname(g_name_edit), g_pad = 0;
+                else g_name_edit = s.nickname == "Player" ? "" : s.nickname, g_pad = 2, key = 0;
+            }
+            put(g_pad == 2 ? g_name_edit + "_" : s.nickname);
+            break;
+        case 2:  // KEYS
+            if (step && !g_pad) g_pad = 1;  // (nothing being edited: the address)
+            if (step && !confirm) key = (key + kKeyCount + step) % kKeyCount;
+            if (step && confirm) {
+                std::string& field = g_pad == 2 ? g_name_edit : g_address;
+                const std::string k = kKeys[key];
+                if (k == "DONE") {
+                    if (g_pad == 2) coop::RequestNickname(g_name_edit);
+                    g_pad = 0;
+                } else if (k == "DELETE") {
+                    if (!field.empty()) field.pop_back();
+                } else if (field.size() < (g_pad == 2 ? size_t(coop::kNicknameCharacters) : size_t(40))) {
+                    field += g_pad == 2 ? k : std::string(1, char(std::tolower(uint8_t(k[0]))));
+                }
+            }
+            put(g_pad ? kKeys[key] : "-");
+            break;
+        case 3:  // HOST: start, stop, or leave a game joined
+            if (step && hosting) coop::RequestStop();
+            else if (step && joined) coop::RequestStop();
+            else if (step) {
+                {
+                    std::lock_guard lock(g_lock);
+                    g_public.clear();
+                }
+                coop::RequestStart(coop::Role::Host, {}, uint16_t(Opt().coop_port));
+                AskPublicAddress();
+            }
+            put(hosting ? "STOP HOSTING" : joined ? "LEAVE" : "START HOSTING");
+            break;
+        case 4: {  // YOUR ADDRESS: A copies it
+            std::string pub;
+            {
+                std::lock_guard lock(g_lock);
+                pub = g_public;
+            }
+            if (hosting && pub.empty() && !g_asking) AskPublicAddress();
+            std::string share = hosting && !pub.empty() ? pub + ":" + std::to_string(s.port) : "";
+            if (step && !share.empty()) SDL_SetClipboardText(share.c_str()), copied_ms = now_ms();
+            put(!hosting ? "-" : share.empty() ? "FINDING..." : now_ms() - copied_ms < 1500 ? "COPIED" : share);
+            break;
+        }
+        case 5:  // JOIN ADDRESS: A starts or ends typing it with KEYS
+            if (step) g_pad = g_pad == 1 ? 0 : 1, key = 26;
+            put(g_address.empty() && g_pad != 1 ? "-" : g_address + (g_pad == 1 ? "_" : ""));
+            break;
+        case 6:  // PASTE ADDRESS
+            if (step) {
+                if (char* clip = SDL_GetClipboardText()) {
+                    g_address.clear();
+                    for (const char* c = clip; *c && g_address.size() < 40; c++)
+                        if (std::isalnum(uint8_t(*c)) || *c == '.' || *c == ':' || *c == '-') g_address += *c;
+                    SDL_free(clip);
+                }
+            }
+            put("PRESS A");
+            break;
+        case 7: {  // CONNECT
+            std::string host;
+            uint16_t port = 0;
+            const bool ok = SplitAddress(g_address, host, port);
+            if (step && ok && !s.running && !s.pending) {
+                {
+                    std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+                    Opt().coop_host = g_address;
+                    app::Save();
+                }
+                g_pad = 0;
+                coop::RequestStart(coop::Role::Join, host, port);
+            }
+            put(!ok ? "TYPE OR PASTE AN ADDRESS" : s.running || s.pending ? "-" : "PRESS A");
+            break;
+        }
+        case 8: {  // GAMES ON THIS WI-FI: left and right pick one, A searches or joins it
+            const int n = int(s.servers.size());
+            if (step && !confirm && n) server = (server + n + step) % n;
+            if (step && confirm) {
+                if (!n && !s.searching) coop::RequestSearch(uint16_t(Opt().coop_port));
+                else if (n && !s.servers[size_t(server % n)].busy) {
+                    const auto& sv = s.servers[size_t(server % n)];
+                    coop::RequestStart(coop::Role::Join, sv.address, sv.port);
+                }
+            }
+            put(s.searching ? "SEARCHING..." : !n ? "SEARCH" : s.servers[size_t(server % n)].name +
+                (s.servers[size_t(server % n)].busy ? " (FULL)" : ""));
+            break;
+        }
+        case 9:  // PORT
+            if (step && !confirm)
+                Opt().coop_port = uint32_t(std::clamp(int(Opt().coop_port) + step, 1024, 65535));
+            put(std::to_string(Opt().coop_port));
+            break;
+        case 10:  // MISSION: left and right step through them, A opens the game's own mission select
+            if (step && !confirm) g_mission = (g_mission + 8 + step) % 8;
+            if (step && confirm) g_ask = 1;
+            put(std::string(kMissionName[g_mission]) +
+                (g_onslaught && onslaught::Available(kMissionLevel[g_mission]) ? " (ONSLAUGHT WIP)" : ""));
+            break;
+        case 12:  // MODE: STANDARD or ONSLAUGHT, where it runs
+            if (!onslaught::Available(kMissionLevel[g_mission])) {
+                put("STANDARD");
+                break;
+            }
+            if (step) g_onslaught = !g_onslaught;
+            put(g_onslaught ? "ONSLAUGHT (WIP)" : "STANDARD");
+            break;
+        case 13:  // the MISSION MODE page: STANDARD MISSION, on to its difficulty
+        case 14:  // ONSLAUGHT
+            if (step && confirm) onslaught::SetRequested(row == 14), g_ask = 3;
+            put("PRESS A");
+            break;
+        case 11:  // START MISSION: left and right the difficulty, A starts it (the host's: a partner follows)
+            if (joined) {
+                put("THE HOST STARTS IT");
+                break;
+            }
+            if (step && !confirm) g_difficulty = (g_difficulty + 4 + step) % 4;
+            if (step && confirm) g_ask = 2;
+            put(std::string(kDifficultyName[g_difficulty]) + " - PRESS A");
+            break;
+        default:
+            break;
+    }
+}
+
+// exit_menu.cpp's front end tick (the game thread, every page): the CO-OP page's asks served. The mission select is
+// reached as the options page's back (its mstrPageBack, then a back); its pick is taken as the Difficulty page comes
+// up and the options page loaded as CO-OP again in its place
+void CoopMenuTick(X86Context& ctx, uint32_t ui, uint32_t root, const char* page, const char* title_page) {
+    const bool options = std::strncmp(page, "OptionsMenuXbox", 15) == 0;
+    uint32_t menu = root ? flash::Member(ctx, root, "MyMenu") : 0;
+    if (options && g_ask == 2) {
+        g_ask = 0;
+        const int m = g_mission;
+        onslaught::SetRequested(g_onslaught && onslaught::Available(kMissionLevel[m]));
+        if (coop::LoadMission(ctx, kMissionLevel[m], g_difficulty)) {
+            LOGR("menus: co-op START MISSION: %s, %s", kMissionName[m], kDifficultyName[g_difficulty.load()]);
+        } else {
+            LOGR("menus: co-op START MISSION refused (the game busy)");
+        }
+    } else if (options && g_ask == 1 && menu) {
+        g_ask = 0;
+        g_picking = true;
+        flash::Set(ctx, menu, "mstrPageBack", flash::String(ctx, "MissionModeSelect"));
+        W32(ui + layout::kMenuInput, layout::kInputBack);
+        LOGR("menus: co-op MISSION: the game's mission select");
+    } else if (g_picking && std::strncmp(page, "MissionModeSelect", 17) == 0 && menu && layout::InputTaken(ui) &&
+               R32(ui + layout::kMenuInput) == layout::kInputConfirm) {
+        // its A: the mission it shows is the pick (the game's, at +0x2020C as it steps), back to CO-OP with it
+        g_picking = false;
+        const uint32_t game = R32(layout::kGame);
+        const int level = game ? int(G<int8_t>(game + 0x2020C)) : -1;
+        for (int m = 0; m < 8; m++)
+            if (kMissionLevel[m] == level) g_mission = m;
+        LOGR("menus: co-op MISSION picked: level %d, %s", level, kMissionName[g_mission.load()]);
+        OpenTitlePage(title_page, 7);
+        flash::Set(ctx, menu, "mstrPageBack", flash::String(ctx, "OptionsMenuXbox"));
+        W32(ui + layout::kMenuInput, layout::kInputBack);
+    } else if (options && g_ask == 3 && menu) {
+        // the MISSION MODE page's choice made: on to the game's Difficulty, the map already picked
+        g_ask = 0;
+        flash::Set(ctx, menu, "mstrPageBack", flash::String(ctx, "Difficulty"));
+        W32(ui + layout::kMenuInput, layout::kInputBack);
+        LOGR("menus: mission mode %s", onslaught::Requested() ? "ONSLAUGHT" : "STANDARD");
+    } else if (!g_picking && std::strncmp(page, "MissionModeSelect", 17) == 0 && menu && layout::InputTaken(ui) &&
+               R32(ui + layout::kMenuInput) == layout::kInputConfirm) {
+        // singleplayer's pick: where ONSLAUGHT runs, the MISSION MODE page first (back from it: the select again)
+        const uint32_t game = R32(layout::kGame);
+        const int level = game ? int(G<int8_t>(game + 0x2020C)) : -1;
+        onslaught::SetRequested(false);
+        if (onslaught::Available(level)) {
+            OpenTitlePage("MissionModeSelect", 9);
+            flash::Set(ctx, menu, "mstrPageBack", flash::String(ctx, "OptionsMenuXbox"));
+            W32(ui + layout::kMenuInput, layout::kInputBack);
+            LOGR("menus: level %d picked, MISSION MODE", level);
+        }
+    } else if (g_picking && std::strncmp(page, "blacktitlemenu", 14) == 0) {
+        g_picking = false;  // (backed out of the mission select)
+    }
+}
 
 void VrCoopTab(float em) {
     coop::Session s = coop::GetSession();

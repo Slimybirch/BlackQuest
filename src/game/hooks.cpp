@@ -780,9 +780,15 @@ static void SkipInspection(uint32_t ac) {
     // the M203's fire clip (FP_bns_S_126, 2.8 s after each grenade: user 2026-12-06, still played), and every gun's
     // draw (S_102, S_173 when empty: black-pc's notes, the pistol's 67 frames; it racks the gun as it comes up, and
     // the off hand couldn't take the gun till it was done, user 2026-12-09): run to its end
-    const bool draw = name.size() > 7 && name.compare(0, 3, "FP_") == 0 &&
+    // (not the launchers': their reload by hand rides where the game draws the off hand, user 2026-12-09: the
+    // grenade launcher's broke)
+    const bool launcher = name.compare(0, 6, "FP_GL_") == 0 || name.compare(0, 7, "FP_RPG_") == 0;
+    const bool draw = !launcher && name.size() > 7 && name.compare(0, 3, "FP_") == 0 &&
                       (name.compare(name.size() - 6, 6, "_S_102") == 0 || name.compare(name.size() - 6, 6, "_S_173") == 0);
-    if (name == "FP_bns_S_126" || draw) {
+    // the walther: every clip but its idle run to its end (user 2026-12-09: semi-automatic, no reload or bolt
+    // animation, the gun and hand still)
+    const bool walther = name.compare(0, 6, "FP_SR_") == 0 && name.compare(name.size() - 6, 6, "_S_001") != 0;
+    if (name == "FP_bns_S_126" || draw || walther) {
         uint32_t pl = R32(ac + kAnimClip);
         float total, t;
         bool total_int, t_int;

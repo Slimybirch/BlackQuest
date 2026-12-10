@@ -355,6 +355,22 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 - [ ] co-op (user, 2026-11-24): the player gets a body, the same model as the AI on the player's side (the friendly
       soldiers); now only the first-person arms are drawn, no body (the game has none for the player in first person)
 - [x] two-handed holds: the Uzi one-handed as the game's (no fore-grip, user), the Mac-10's spot in kGrips (vr_gun.cpp)
+- [ ] (user 2026-12-09) the front end in the game's own menus, no second window (plan):
+  - [ ] the side panel keeps only the cheats usable in a mission; every VR setting moves into the game's options as
+        pages of its own (VR SETTINGS, CONTROLS, ENEMIES...), built as options_menu.cpp's pages are (copies of the
+        game's button clips, rows from menu.cpp)
+  - [ ] the title menu: NEW GAME / CONTINUE MISSION become SINGLEPLAYER (a page: CONTINUE MISSION if there's a save,
+        else NEW GAME); CO-OP right under it; the rest moved down; CHEATS one up from the bottom (the cheats that
+        must be set before a mission: unlocks, black ops, and the like)
+  - [ ] the CO-OP page in the game's font and colours, every row selectable: today's co-op panel's functions kept
+        (the keyboard for the name, the IP address entry, COPY for the code, host/join), a SELECT MISSION button
+        that opens the game's own mission select (its choice comes back here, not started), the chosen mission's
+        thumbnail, and START MISSION through the same hook that starts a mission now
+  - [ ] (user 2026-12-09, later) Onslaught: keep going: the enemies that still find no spot in sight and idle;
+        remove the two allied squad mates from the Onslaught level (they kill the enemies, not a fair fight); the prize
+        screen, lives and game over still untested; the joining copy told the mode in co-op
+  - [ ] after choosing a map (single or co-op): STANDARD MISSION or ONSLAUGHT; co-op shows "Veblensk City Street
+        (Onslaught)". Onslaught itself is ENDLESS.md (the waves mode, named Onslaught 2026-12-09)
 
 ## Phase 8 (HD textures)
 - PAUSED HERE (user, 2026-11-24, for scopes): next is the pack converter, then the coverage report; the dump
@@ -458,6 +474,16 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
 
 ## Endless mode
 - Its own project: ENDLESS.md (ideas, design, research, plan). Add ideas there.
+- [x] (2026-12-09, built, not run) ONSLAUGHT on mission 1: src/game/onslaught.cpp (NOTES "Onslaught (waves mode) on
+      mission 1"); dev_onslaught turns it on from mission 1's normal start
+- [ ] the front end: after the map, STANDARD MISSION or ONSLAUGHT (onslaught::SetRequested before the load); co-op's
+      "Veblensk City Street (Onslaught)", and the joining copy told (it needs the flag too: night, captions, lives)
+- [ ] first headset run: the enemies' way to the player (alert 4 is all that sends them), the spawners' places, night's
+      look (dev_onslaught_night_<pct>), the prize card, a death's respawn at the start
+- [ ] other missions' enemy classes (SHK, SHD, COM, ELT) loaded into level 0: their type definitions, models and
+      animations from another level's StLevel.bin (a loader like weapons.cpp's other-level Guns.bin): research
+- [ ] co-op: the waves' count and game over shared with the joining copy (now each copy keeps its own lives)
+- [ ] more maps (Available()), the wave's pickups (random guns, health packs at markers)
 
 ## Barrel reticle (user, 2026-11-24)
 - [x] (built, not run) a ring and dot 20 m down the barrel in each eye (the filter's Overlay, vr_gun.cpp VrReticle);

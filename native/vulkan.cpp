@@ -71,6 +71,8 @@ bool VrMirror(const uint8_t* vb, uint32_t stride, uint32_t vbytes, const void* i
 void VrDumpGunTexture(uint32_t key, const uint8_t* px, uint32_t pitch, uint32_t w, uint32_t h);  // vr_gun.cpp
 bool VrMenuOverPlay(bool hints = false);  // vr_body.cpp: the game paused over play (its pause menu)
 float VrVignette();     // vr_body.cpp: the comfort vignette's darkening now, 0..1
+float OnslaughtNight();      // onslaught.cpp: the world's light at night (0 not night), any thread
+float OnslaughtNightTint();  // and how far toward the moonlit colour
 bool VrScopeWanted();                    // vr_gun.cpp: a scoped gun held up near the eye
 bool VrScopeEye(xr::EyeView& ev);        // vr_gun.cpp: the scope's view (its camera at the eyepiece, down the barrel)
 bool VrScopeLens(int eye, float* lens);  // vr_gun.cpp: where its glass is in an eye's image (the filter's lens, lens2)
@@ -1148,9 +1150,15 @@ constexpr float kHudGain = 1.35f, kHudSaturation = 0.25f;
 // change) but for the hud's draws
 struct VrShaderHooks : gpu::ShaderHooks {
     std::string Output() const override {
+        // ext.z, ext.w: onslaught's night on the world's and the gun's draws (the light times z, the colour w of
+        // the way to a moonlit blue grey), 0 elsewhere
         return "if (ext.x > 0) {\n"
                "    float l = dot(outc.rgb, float3(0.299, 0.587, 0.114));\n"
                "    outc.rgb = lerp(l.xxx, outc.rgb, 1 + ext.y) * ext.x;\n"
+               "}\n"
+               "if (ext.z > 0) {\n"
+               "    float l = dot(outc.rgb, float3(0.299, 0.587, 0.114));\n"
+               "    outc.rgb = lerp(outc.rgb, l * float3(0.62, 0.74, 1.0), ext.w) * ext.z;\n"
                "}\n"
                "outc.rgb = saturate(outc.rgb);\n";
     }
@@ -4406,6 +4414,18 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (hud && stereo_) {
         // brighter (kHudGain): its constants again with the gain, bound in place of the first
         c.ext[0] = kHudGain, c.ext[1] = kHudSaturation;
+        dc = Constants(&c, sizeof(c));
+        BindSet(set, vc.off, dc.off);
+    }
+    // onslaught's night (onslaught.cpp): the world's and the gun's draws darkened and turned moonlit; additive ones
+    // (muzzle flashes, fire, tracers, explosions) keep their light, so they stand out in the dark
+    // (the lists' draws without a depth test too: the sky)
+    constexpr uint32_t kBlendOneXbox = 1;  // the xbox's D3DBLEND_ONE
+    if (float night = ::game::OnslaughtNight();
+        night > 0 && (world || gun || (listed && !a.pretransformed && !overlay)) &&
+        !(SimpleState(s, kMBlendEnable) && SimpleState(s, kMDestBlend) == kBlendOneXbox)) {
+        c.ext[2] = gun ? std::min(1.0f, night * 1.6f) : night;  // the gun in the hand a little lit, as by the eye
+        c.ext[3] = ::game::OnslaughtNightTint();
         dc = Constants(&c, sizeof(c));
         BindSet(set, vc.off, dc.off);
     }

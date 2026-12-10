@@ -34,6 +34,8 @@ bool Restorable(int page);  // the page ends with RESTORE DEFAULTS in the game's
 bool Enabled(const Row& row);
 // a row whose step opens something rather than changing a value: no arrows beside it in the game's options
 bool Opens(const Row& row);
+// the input stepping a row is a confirm, not right (options_menu.cpp before Value): the co-op page's keys and buttons
+void SetConfirm(bool confirm);
 
 }  // namespace rows
 

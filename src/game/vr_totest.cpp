@@ -19,6 +19,7 @@
 #include "app/app.h"
 #include "common/options.h"
 #include "core/log.h"
+#include "game/onslaught.h"
 #include "game/vr_totest_md.h"  // generated from TOTEST.md (tools/embed.py)
 #include "xr.h"
 
@@ -182,8 +183,9 @@ void VrHudWanted(bool& card, bool& tip) {
     // dev hands: the real controllers lie on the desk by the headset, so anything on them would fill the view
     static const bool dev_hands = std::filesystem::exists(app::ExeDir() / "dev_fakehands");
     if (!xr::Stereo() || dev_hands) return;
-    tip = !VrTip().empty();
-    if (!Opt().vr_totest) return;
+    tip = !VrTip().empty() || !OnslaughtTip().empty();
+    card = OnslaughtCardWanted();  // onslaught's prize, before the checklist
+    if (card || !Opt().vr_totest) return;
     std::lock_guard lock(g_lock);
     Load();
     card = !g_queue.empty();
@@ -193,6 +195,7 @@ namespace {
 // the hint's strip under the card, white on dark, the text as big as fits
 void DrawTip() {
     std::string t = VrTip();
+    if (t.empty()) t = OnslaughtTip();  // onslaught's wave, enemies and lives when no launcher's hint is up
     if (t.empty()) return;
     const float W = float(xr::kCardW), H = float(xr::kTipH);
     ImGui::SetNextWindowPos(ImVec2(0, float(xr::kTipY)));
@@ -229,6 +232,7 @@ void VrTotestUi() {
     VrIconsUi();
     VrTagsUi();
     DrawTip();
+    if (OnslaughtCardWanted()) return OnslaughtCardUi();
     if (!Opt().vr_totest) return;
     std::lock_guard lock(g_lock);
     if (g_queue.empty()) return;

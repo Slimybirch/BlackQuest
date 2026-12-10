@@ -1464,3 +1464,24 @@ X86_FUNC(sub_0012B510) {
     PickupEvent(ctx.ecx, ctx.eax & 0xFF, R32(ctx.esp));
     __imp__sub_0012B510(ctx, base);
 }
+
+namespace weapons {
+// onslaught's prize (onslaught.cpp): a gun by its table code given as the panel gives one, into the slot not in
+// hand; game thread. false when there's no level or the code isn't in the table
+bool GiveCode(X86Context& ctx, const std::string& code) {
+    Level l;
+    if (!ReadLevel(l)) return false;
+    for (int t = 0; t < l.count; t++)
+        if (CodeOf(Decode(EntryKey(l, t))) == code) {
+            DoGive(ctx, t);
+            return true;
+        }
+    return false;
+}
+
+// a gun's world model (BG1_<code>_LOD) for an enemy to carry: from another level's Guns.bin when this one lacks it
+bool EnsureGunModel(X86Context& ctx, const std::string& code) {
+    uint32_t world = R32(kWorld);
+    return world && EnsureWorldModel(ctx, "BG1_" + code, G<uint8_t>(world + kWorldSilver) != 0);
+}
+}  // namespace weapons

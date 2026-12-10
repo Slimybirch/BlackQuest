@@ -75,6 +75,8 @@ void SetStartupCheck(bool on);
 
 namespace game {
 void VrCoopTab(float em);  // vr_coop.cpp: the panel's CO-OP tab (phase 9)
+// vr_coop.cpp: the title menu's CO-OP page, a row's value (row: kCoopStatus on), acted on when step isn't 0
+void CoopRow(int row, int step, bool confirm, char (&text)[64]);
 bool VrSilencerGive();     // vr_silencer.cpp: a silencer laid on the ground ahead (the test button)
 int VrSilencerWhere();     // 0 none, 1 on the ground, 2 in the inventory
 }
@@ -269,7 +271,10 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
              kDynamicMax, kDynamicHold, kAutoUpdate, kVrTurn, kVrGrip, kVrReload, kVrTotest, kVrGunstock, kVrGunAngle,
              kVrStockHeight, kVrTurnSpeed, kVrViewHeight, kVrHdTextures, kVrVignette, kVrSeated,
-             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes, kVrAltEyes, kVrShake, kVrRagdoll };
+             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes, kVrAltEyes, kVrShake, kVrRagdoll,
+             // the title menu's CO-OP page (vr_coop.cpp CoopRow)
+             kCoopStatus, kCoopName, kCoopKey, kCoopHost, kCoopShare, kCoopAddress, kCoopPaste, kCoopConnect,
+             kCoopFind, kCoopPort, kCoopMission, kCoopStart, kCoopMode, kModeStandard, kModeOnslaught };
 
 using rows::Kind;
 using rows::Row;
@@ -336,41 +341,91 @@ constexpr Row kGeneralRows[] = {
 };
 
 
-// a page of its own, apart from the recomp's settings
-// in the headset the VR settings come first, in sections, then the cheats (user: comfort, hands, height, gunstock,
-// graphics with the HD textures' choice)
-constexpr Row kCheatRows[] = {
+// the VR settings as pages of the game's own options in the headset (user 2026-12-09: the side panel keeps only the
+// cheats; options_menu.cpp's VR SETTINGS, CONTROLS and GRAPHICS buttons)
+constexpr Row kVrRows[] = {
     {Kind::Heading, -1, "COMFORT"},
-    {Kind::Value, kVrTurn, "TURNING"},
-    {Kind::Value, kVrTurnSpeed, "SMOOTH TURN SPEED"},
     {Kind::Value, kVrVignette, "VIGNETTE WHILE MOVING"},
     {Kind::Value, kVrShake, "SCREEN SHAKE"},
     {Kind::Value, kVrSeated, "SEATED MODE"},
+    {Kind::Heading, -1, "HEIGHT"},
+    {Kind::Value, kVrCalibrate, "STAND STRAIGHT AND PRESS"},
+    {Kind::Value, kVrSetup, "FIRST LAUNCH SETUP"},
+    {Kind::Value, kVrViewHeight, "VIEW HEIGHT"},
+    {Kind::Heading, -1, "ENEMIES"},
+    {Kind::Value, kVrRagdoll, "RAGDOLL DEATHS"},
+    {Kind::Heading, -1, "TESTING"},
+    {Kind::Value, kVrTotest, "TEST CHECKLIST"},
+};
+constexpr Row kControlsRows[] = {
+    {Kind::Heading, -1, "TURNING"},
+    {Kind::Value, kVrTurn, "TURNING"},
+    {Kind::Value, kVrTurnSpeed, "SMOOTH TURN SPEED"},
     {Kind::Heading, -1, "HANDS"},
     {Kind::Value, kVrGrip, "OFF-HAND GRIP"},
     {Kind::Value, kVrReload, "RELOAD"},
     {Kind::Value, kVrReticle, "RETICLE"},
     {Kind::Value, kVrArms, "ARMS"},
     {Kind::Value, kVrWallPull, "GUN AT WALLS"},
-    {Kind::Heading, -1, "ENEMIES"},
-    {Kind::Value, kVrRagdoll, "RAGDOLL DEATHS"},
-    {Kind::Heading, -1, "HEIGHT"},
-    {Kind::Value, kVrCalibrate, "STAND STRAIGHT AND PRESS"},
-    {Kind::Value, kVrSetup, "FIRST LAUNCH SETUP"},
-    {Kind::Value, kVrViewHeight, "VIEW HEIGHT"},
     {Kind::Heading, -1, "GUNSTOCK"},
     {Kind::Value, kVrGunstock, "PHYSICAL GUNSTOCK"},
     {Kind::Value, kVrGunAngle, "GUN ANGLE"},
     {Kind::Value, kVrStockHeight, "OFF-HAND HEIGHT"},
-    {Kind::Heading, -1, "GRAPHICS"},
+};
+constexpr Row kVrGraphicsRows[] = {
     {Kind::Value, kVrRefresh, "REFRESH RATE"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
     {Kind::Value, kVrDynamicRes, "DYNAMIC RESOLUTION"},
     {Kind::Value, kVrAltEyes, "EYES DRAWN"},
     {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Value, kVrHdTextures, "TEXTURES"},
+};
+
+// the title menu's CO-OP page (user 2026-12-09: the co-op panel's functions in the game's own menu, every row
+// selectable): vr_coop.cpp CoopRow gives each row's value and acts on it
+constexpr Row kCoopRows[] = {
+    {Kind::Value, kCoopStatus, "STATUS"},
+    {Kind::Value, kCoopHost, "HOST"},
+    {Kind::Value, kCoopShare, "YOUR ADDRESS"},
+    {Kind::Value, kCoopMission, "MISSION"},
+    {Kind::Value, kCoopMode, "MODE"},
+    {Kind::Value, kCoopStart, "START MISSION"},
+    {Kind::Heading, -1, "JOIN"},
+    {Kind::Value, kCoopAddress, "JOIN ADDRESS"},
+    {Kind::Value, kCoopPaste, "PASTE ADDRESS"},
+    {Kind::Value, kCoopConnect, "CONNECT"},
+    {Kind::Value, kCoopFind, "GAMES ON THIS WI-FI"},
+    {Kind::Heading, -1, "YOU"},
+    {Kind::Value, kCoopName, "YOUR NAME"},
+    {Kind::Value, kCoopKey, "KEYS"},
+    {Kind::Value, kCoopPort, "PORT"},
+};
+// after a map is picked where ONSLAUGHT runs (user 2026-12-09: STANDARD MISSION or ONSLAUGHT), before its difficulty
+constexpr Row kModeRows[] = {
+    {Kind::Value, kModeStandard, "STANDARD MISSION"},
+    {Kind::Value, kModeOnslaught, "ONSLAUGHT (WIP)"},  // (user 2026-12-09: not working yet, said so)
+};
+// the title menu's CHEATS page: what can be set before a mission starts (user 2026-12-09)
+constexpr Row kTitleCheatRows[] = {
+    {Kind::Heading, -1, "MISSIONS"},
+    {Kind::Value, kUnlockLevels, "UNLOCK ALL MISSIONS"},
+    {Kind::Value, kUnlockBlackOps, "UNLOCK BLACK OPS"},
+    {Kind::Heading, -1, "WEAPONS"},
+    {Kind::Value, kInfiniteAmmo, "INFINITE AMMO"},
+    {Kind::Value, kInfiniteGrenades, "INFINITE GRENADES"},
+    {Kind::Value, kRapidFire, "RAPID FIRE"},
+    {Kind::Value, kNoRecoil, "NO RECOIL"},
+    {Kind::Heading, -1, "PLAYER"},
+    {Kind::Value, kGodMode, "GOD MODE"},
+    {Kind::Value, kOneHitKill, "ONE-HIT KILL"},
+    {Kind::Heading, -1, "GAME"},
+    {Kind::Value, kGameSpeed, "GAME SPEED"},
+};
+
+// a page of its own, apart from the recomp's settings: the cheats (in the headset the side panel beside the pause
+// menu shows only these, and the tools a mission's tests use)
+constexpr Row kCheatRows[] = {
     {Kind::Heading, -1, "TESTING"},
-    {Kind::Value, kVrTotest, "TEST CHECKLIST"},
     {Kind::Value, kVrDumpTextures, "DUMP TEXTURES"},
     {Kind::Value, kVrGiveSilencer, "SPAWN A SILENCER"},
     {Kind::Heading, -1, "WEAPONS"},
@@ -385,8 +440,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kAimbot, "AIMBOT (WHILE AIMING IN)"},  // esp.cpp turns the view only at a zoom above 1
     {Kind::Heading, -1, "GAME"},
     {Kind::Value, kGameSpeed, "GAME SPEED"},
-    {Kind::Value, kUnlockLevels, "UNLOCK ALL MISSIONS"},
-    {Kind::Value, kUnlockBlackOps, "UNLOCK BLACK OPS"},
+    // (the unlocks: the title menu's CHEATS page, set before a mission)
 };
 
 // the title menu's CREDITS page: who and what, and the links, which open in the browser. Its rows take no step; a
@@ -855,9 +909,14 @@ void StepInputRow(int id, int step, char (&text)[64]) {
     }
 }
 
+bool g_row_confirm = false;  // rows::SetConfirm
 // steps the value first when step is not zero
 std::string RowText(int id, int step, Settings& s = Get()) {
     char text[64] = "";
+    if (id >= kCoopStatus && id <= kModeOnslaught) {
+        ::game::CoopRow(id - kCoopStatus, step, std::exchange(g_row_confirm, false), text);
+        return text;
+    }
     if (bool* on = ToggleFlag(s, id)) {
         Flip(*on, step);
         std::snprintf(text, sizeof(text), "%s", OnOff(*on));
@@ -883,6 +942,8 @@ constexpr int kGeneralPage = 2;
 constexpr int kKeyboardPage = 3;
 constexpr int kCheatsPage = 4;
 constexpr int kCreditsPage = 5;
+constexpr int kVrPage = 6, kControlsPage = 7, kVrGraphicsPage = 8;  // the headset's (options_menu.cpp)
+constexpr int kCoopPage = 9, kTitleCheatsPage = 10, kModePage = 11;                  // the title menu's CO-OP and CHEATS
 
 void RestoreDefaults(int page) {
     game::Options& o = game::Opt();
@@ -1279,23 +1340,13 @@ void DrawPanel() {
     if (open && xr::Active() && !::game::Opt().vr_setup_done) {
         DrawSetup(em);  // the first launch's cards, until done or skipped
     } else if (open) {
-        DrawTitle(xr::Active() ? "VR SETTINGS" : "CHEATS");
+        DrawTitle("CHEATS");  // (the VR settings are the game's options' pages now)
         // (a Quest: an update's notice, here since an Android dialog isn't seen in the headset)
         if (std::string notice = UpdateNotice(); !notice.empty())
             ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", notice.c_str());
-        // in the headset: the settings, or the co-op's own tab (phase 9)
-        static int tab = std::filesystem::exists(ExeDir() / "dev_coop_tab") ? 1 : 0;  // (dev: open on CO-OP)
-        if (xr::Active()) {
-            float tw = ImGui::GetContentRegionAvail().x * 0.5f - em * 0.3f;
-            for (int t = 0; t < 2; t++) {
-                if (t) ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Button, tab == t ? ImVec4(0.45f, 0.36f, 0.12f, 1.0f) : ImVec4(0.15f, 0.15f, 0.15f, 1.0f));
-                if (ImGui::Button(t ? "CO-OP" : "SETTINGS", ImVec2(tw, em * 2.0f))) tab = t;
-                ImGui::PopStyleColor();
-            }
-        } else {
-            tab = 0;
-        }
+        // (user 2026-12-09: the panel keeps only what the game's menus haven't: the cheats used in a mission, the guns,
+        // the dev tools. Co-op is the title menu's CO-OP page now, its tab gone; dev_coop_tab still opens it)
+        static const int tab = std::filesystem::exists(ExeDir() / "dev_coop_tab") ? 1 : 0;
         ImGui::Separator();
         float footer = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing() + em;
         // a scrollbar a thumb can take, not the desktop's thin one
@@ -1387,6 +1438,30 @@ const rows::Row* rows::Page(int page, size_t* count) {
         *count = std::size(kGeneralRows);
         return kGeneralRows;
     }
+    if (page == kVrPage) {
+        *count = std::size(kVrRows);
+        return kVrRows;
+    }
+    if (page == kControlsPage) {
+        *count = std::size(kControlsRows);
+        return kControlsRows;
+    }
+    if (page == kVrGraphicsPage) {
+        *count = std::size(kVrGraphicsRows);
+        return kVrGraphicsRows;
+    }
+    if (page == kCoopPage) {
+        *count = std::size(kCoopRows);
+        return kCoopRows;
+    }
+    if (page == kModePage) {
+        *count = std::size(kModeRows);
+        return kModeRows;
+    }
+    if (page == kTitleCheatsPage) {
+        *count = std::size(kTitleCheatRows);
+        return kTitleCheatRows;
+    }
     *count = std::size(kGraphicsRows);
     return kGraphicsRows;
 }
@@ -1409,6 +1484,7 @@ std::string rows::Value(const Row& row, int step) {
 }
 
 void rows::Defaults(int page) { RestoreDefaults(page); }
+void rows::SetConfirm(bool confirm) { g_row_confirm = confirm; }
 
 // the recomp's own pages share one set of defaults, too much to undo from one of them
 bool rows::Restorable(int page) { return page == kKeyboardPage || page == kCheatsPage; }

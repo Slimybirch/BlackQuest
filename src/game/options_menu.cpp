@@ -20,6 +20,7 @@
 #include "game/flash.h"
 #include "game/layout.h"
 #include "xdk/hle.h"
+#include "xr.h"
 
 using namespace kernel;
 using namespace layout;
@@ -40,7 +41,17 @@ namespace {
 
 // as menu.cpp's pages, but for the cheats: those are in the panel the touch controls' gear button opens. The
 // credits are a page with no button here, the title menu's CREDITS opens it
-const char* const kCaptions[] = {"GRAPHICS", "TOUCH CONTROLS", "GENERAL", "MOUSE AND KEYBOARD", "CHEATS", "CREDITS"};
+const char* const kCaptions[] = {"GRAPHICS", "TOUCH CONTROLS", "GENERAL", "MOUSE AND KEYBOARD", "CHEATS", "CREDITS",
+                                 "CO-OP", "CHEATS", "MISSION MODE"};
+constexpr int kPages[] = {0, 1, 2, 3, 4, 5, 9, 10, 11};
+// in the headset the touch and mouse pages give way to the VR settings' own (user 2026-12-09: the VR settings in the
+// game's options, the side panel keeping only the cheats): menu.cpp's pages 6 to 8. Modes 6 to 8 are the title
+// menu's own pages, opened from its buttons (exit_menu.cpp): CREDITS, CO-OP, CHEATS (the ones set before a mission)
+const char* const kVrCaptions[] = {"VR SETTINGS", "CONTROLS", "GRAPHICS", "GENERAL", "CHEATS", "CREDITS",
+                                   "CO-OP", "CHEATS", "MISSION MODE"};
+constexpr int kVrPages[] = {6, 7, 8, 2, 4, 5, 9, 10, 11};
+const char* Caption(int i) { return xr::Active() ? kVrCaptions[i] : kCaptions[i]; }  // i: the mode less one
+int PageOf(int mode) { return xr::Active() ? kVrPages[mode - 1] : kPages[mode - 1]; }
 constexpr int kEntries = 4;
 constexpr int kCreditsMode = 6;
 constexpr int kSlots = 8;
@@ -159,6 +170,7 @@ int g_last = 0;  // the mode before it, whose button takes the focus back
 // the title menu whose CREDITS was chosen, until the options page it goes to takes it; empty for none. Taken once,
 // as the page is built: left set, the next OPTIONS would open the credits too
 std::string g_credits_back;
+int g_title_mode = 6;  // the title page asked for with it: CREDITS, CO-OP or CHEATS
 
 uint32_t Hash(const char* text) { return flash::StringId(text); }
 
@@ -244,7 +256,7 @@ bool Entries(X86Context& ctx, uint32_t root, uint32_t holder) {
         char name[16];
         std::snprintf(name, sizeof(name), "RC_E%d", i);
         if (!(p.entry[i] = Copy(ctx, holder, name, kDepth + i))) return false;
-        if (!Show(ctx, kEntry + i, p.entry[i], nullptr, app::Ui(kCaptions[i]).c_str())) return false;
+        if (!Show(ctx, kEntry + i, p.entry[i], nullptr, app::Ui(Caption(i)).c_str())) return false;
     }
     p.first = p.entry[0];
     Follow(p);
@@ -269,9 +281,9 @@ void Fill(Page& p) {
     p.rows.clear();
     if (p.host->entries == 1) p.rows.push_back(&kPageRow);
     size_t count = 0;
-    const Row* list = p.extra ? app::rows::Controller(&count) : app::rows::Page(p.mode - 1, &count);
+    const Row* list = p.extra ? app::rows::Controller(&count) : app::rows::Page(PageOf(p.mode), &count);
     for (size_t i = 0; i < count; i++) p.rows.push_back(&list[i]);
-    if (!p.extra && app::rows::Restorable(p.mode - 1)) p.rows.push_back(nullptr);
+    if (!p.extra && app::rows::Restorable(PageOf(p.mode))) p.rows.push_back(nullptr);
     p.slots = std::min(p.made ? p.made : p.slots, p.rows.size());
     p.top = 0;
 }
@@ -335,7 +347,7 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
     Show(ctx, kTitle, holder, "$FE_OPTIONS");
     // back is the options page, not its own back; the credits go back to the title menu
     Set(ctx, menu, "mfuncFunctionBack", 0);
-    bool credits = p.mode == kCreditsMode && !p.back.empty();
+    bool credits = p.mode >= kCreditsMode && !p.back.empty();  // (the title menu's pages)
     Set(ctx, menu, "mstrPageBack", String(ctx, credits ? p.back.c_str() : h.page));
     Focus(ctx, p.name[std::min(FirstRow(p), p.slots - 1)]);
     return true;
@@ -387,7 +399,7 @@ bool Extras(X86Context& ctx, uint32_t root, uint32_t holder) {
 std::string ValueText(const Page& p, size_t i) {
     const Row* row = p.rows[i];
     if ((p.capture == 1 || p.capture == 2) && p.bind == i) return app::Ui("PRESS A KEY");
-    if (row == &kPageRow) return app::Ui(kCaptions[p.mode - 1]);
+    if (row == &kPageRow) return app::Ui(Caption(p.mode - 1));
     if (!row || IsHeading(row)) return " ";
     std::string value = app::rows::Value(*row);
     // key names as they are
@@ -518,7 +530,7 @@ const Host* FindHost(const char* name) {
 void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, uint32_t menu) {
     Page& p = g_page;
     // the credits made again stay the credits
-    std::string back = p.mode == kCreditsMode ? p.back : std::string();
+    std::string back = p.mode >= kCreditsMode ? p.back : std::string();
     p = {};
     for (Field& f : g_fields) f.data = 0;
     p.host = &host;
@@ -532,9 +544,9 @@ void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, ui
     p.mode = g_next;
     g_next = 0;
     p.back = g_credits_back.empty() ? back : std::exchange(g_credits_back, {});
-    if (!p.back.empty() && !p.mode) p.mode = kCreditsMode;
+    if (!p.back.empty() && !p.mode) p.mode = g_title_mode;
     p.failed = !(p.mode ? Rows(ctx, root, holder, menu) : Entries(ctx, root, holder));
-    const char* shown = p.mode ? kCaptions[p.mode - 1] : "buttons";
+    const char* shown = p.mode ? Caption(p.mode - 1) : "buttons";
     LOGI("options menu: %s, %s%s", host.page, shown, p.failed ? ", failed" : "");
     if (!p.failed && !p.mode && g_last && g_last <= host.entries) Focus(ctx, p.entry[std::min(g_last, host.entries) - 1]);
     g_last = p.mode;
@@ -600,12 +612,14 @@ void ApplyRowInput(size_t slot, uint32_t id, bool locked) {
         p.mode = id == kInputLeft ? (p.mode + kEntries - 2) % kEntries + 1 : p.mode % kEntries + 1;
         Fill(p);
     } else if (value && changes) {
+        app::rows::SetConfirm(id == kInputConfirm);
         if (!locked) app::rows::Value(*row, id == kInputLeft ? -1 : 1);
+        app::rows::SetConfirm(false);
     } else if (id == kInputConfirm && row) {
         p.capture = 1;
         p.bind = p.top + slot;
     } else if (id == kInputConfirm) {
-        app::rows::Defaults(p.mode - 1);
+        app::rows::Defaults(PageOf(p.mode));
     }
 }
 
@@ -632,7 +646,7 @@ void UpdateTexts(X86Context& ctx, Page& p) {
     constexpr float kArrowGap = 4.0f;
     const Host& h = *p.host;
     uint32_t font = CallGuest(ctx, kFindFont, {R32(kGame), kFontName});
-    if (!p.extra) Write(g_fields[kTitle], app::Ui(kCaptions[p.mode - 1]));
+    if (!p.extra) Write(g_fields[kTitle], app::Ui(Caption(p.mode - 1)));
     for (size_t i = 0; i < p.slots; i++) {
         const Row* row = p.rows[p.top + i];
         std::string value = ValueText(p, p.top + i);
@@ -724,7 +738,9 @@ void OptionsMenu(X86Context& ctx, uint8_t*) {
 namespace game {
 
 // exit_menu.cpp: the options page the title menu's CREDITS goes to loads as the credits, back to that title menu
-void OpenCredits(const char* title_page) { g_credits_back = title_page; }
+void OpenCredits(const char* title_page) { g_credits_back = title_page, g_title_mode = kCreditsMode; }
+// the title menu's CO-OP (7) or CHEATS (8): the options page loads as it, back to that title menu
+void OpenTitlePage(const char* title_page, int mode) { g_credits_back = title_page, g_title_mode = mode; }
 
 // mouse.cpp: a key binding takes the next click
 bool OptionsCapturing() { return g_page.capture != 0; }

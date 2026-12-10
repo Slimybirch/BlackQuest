@@ -18,6 +18,7 @@
 #include "game/coop.h"
 #include "game/coop_world.h"
 #include "game/layout.h"
+#include "game/onslaught.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -263,7 +264,8 @@ bool Down() {
     return state == 2 || state == 3;
 }
 
-bool HoldDeath() { return coop::Networked() && Down() && LivingPartner() >= 0; }
+// (onslaught: also while a life is left, alone too: onslaught.cpp brings the player back at the start)
+bool HoldDeath() { return (coop::Networked() && Down() && LivingPartner() >= 0) || onslaught::HoldDeath(); }
 
 bool Held() { return g_held; }
 
@@ -368,7 +370,7 @@ X86_FUNC(sub_001D54C0) {
         // only its sequence (0x1F110C): the enemies, the scripts, all that is the host's, still for everyone. With a
         // partner alive, the plain one
         int32_t scripted = int32_t(R32(ctx.ecx + 0x110));
-        if (scripted > 0 && coop::Networked() && LivingPartner() >= 0) {
+        if (scripted > 0 && ((coop::Networked() && LivingPartner() >= 0) || onslaught::Active())) {
             uint32_t ctl = ctx.ecx;
             W32(ctl + 0x110, 0);
             LOGR("coop: a scripted death (%d) made a plain one: a partner lives", scripted);

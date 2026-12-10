@@ -17,6 +17,7 @@
 #include "core/log.h"
 #include "core/input.h"
 #include "game/layout.h"
+#include "game/coop_control.h"
 #include "game/ragdoll.h"
 #include "xdk/hle.h"
 
@@ -362,6 +363,7 @@ std::string PageName() {
 
 void VrPad(input::Pad& pad) {
     DevPad(pad);
+    coop::control::Merge(pad);
     // the settings panel beside the game's own menus (user: no button combo): the paused game's (its logic stopped,
     // the world still drawn), or a title menu page (on the theater screen; not a film, the boot's or loading)
     if (xr::Active()) {
@@ -372,7 +374,11 @@ void VrPad(input::Pad& pad) {
         bool title_menu = xr::LastTheater() && std::find(std::begin(kNotMenus), std::end(kNotMenus), page) ==
                                                    std::end(kNotMenus);
         bool paused = VrMenuOverPlay() && !xr::LastTheater();
-        bool show = title_menu || paused;
+        // (user 2026-12-09: the front end needs no second window: the title menu's own CO-OP and CHEATS pages, the
+        // VR settings in its options. The panel shows beside the pause menu, its cheats, and for the first launch's setup)
+        // (user 2026-12-09: none on the main menu, but the first launch's setup there before the game, as at first,
+        // and again when VR SETTINGS' FIRST LAUNCH SETUP asks)
+        bool show = paused || (title_menu && !Opt().vr_setup_done);
         static bool shown = false;
         if (show != shown) LOGR("vr body: the settings panel %s (page \"%s\")", show ? "beside the menu" : "away", page.c_str()), shown = show;
         app::SetMenuOpen(show);

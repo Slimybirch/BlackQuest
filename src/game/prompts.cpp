@@ -18,6 +18,7 @@
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/flash.h"
+#include "game/onslaught.h"
 #include "xdk/hle.h"
 #include "xr.h"
 
@@ -214,6 +215,11 @@ X86_EXTERN_FUNC(__imp__sub_001F3A80);
 X86_FUNC(sub_001F3A80) {
     uint32_t id = R32(ctx.esp + 4);
     __imp__sub_001F3A80(ctx, base);
+    // onslaught's caption: its name for "4 days earlier", a night time, "survive" for the first objective
+    if (uint32_t text = onslaught::Text(id)) {
+        ctx.eax = text;
+        return;
+    }
     if (uint32_t text = game::OptionsText(id)) {
         ctx.eax = text;
         return;

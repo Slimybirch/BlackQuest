@@ -836,6 +836,19 @@ bool Override(int port, input::Pad& pad) {
     return true;
 }
 
+// blackquest: the headset's pad keeps its controllers; the channel's presses are added (the menus driven from the PC
+// with the headset on a desk, user 2026-12-09: the menu pages' screenshots)
+void Merge(input::Pad& pad) {
+    if (!g_enabled) return;
+    uint64_t now = NowMs();
+    std::lock_guard<std::mutex> lock(g_pad_lock);
+    if (g_pad.held || now < g_pad.buttons_until) {
+        pad.buttons |= g_pad.buttons;
+        for (int k = 0; k < 8; k++) pad.analog[k] = std::max(pad.analog[k], g_pad.analog[k]);
+    }
+    if (now < g_pad.sticks_until) pad.lx = g_pad.lx, pad.ly = g_pad.ly, pad.rx = g_pad.rx, pad.ry = g_pad.ry;
+}
+
 }  // namespace coop::control
 
 // The level loader (stdcall the world; ret 4) reads the level, its first unit and stage from the game (0x1EDD64):

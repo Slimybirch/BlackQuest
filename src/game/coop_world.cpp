@@ -28,6 +28,7 @@
 #include "game/coop_shots.h"
 #include "game/coop_world.h"
 #include "game/layout.h"
+#include "game/onslaught.h"
 #include "game/ragdoll.h"
 #include "game/weapons.h"
 #include "xdk/hle.h"
@@ -1071,6 +1072,7 @@ void LevelReset() {
     coop::npcs::LevelReset();
     coop::life::LevelReset();
     coop::control::LevelReset();
+    onslaught::LevelReset();
     g_level = level;
     g_load++;
     LOGR("coop: level %d loaded here (load %u)", int(level), g_load);  // blackquest: each load, for a partner's drop
@@ -1559,7 +1561,7 @@ using namespace coop::world;
 // A script's objective action, thiscall; one actor argument, ret 4.
 X86_EXTERN_FUNC(__imp__sub_001C2290);
 X86_FUNC(sub_001C2290) {
-    if (ObjectiveAction(ctx.ecx)) {
+    if (onslaught::BlockScript() || ObjectiveAction(ctx.ecx)) {  // onslaught: the mission's objectives never come
         ctx.esp += 8;
         return;
     }
@@ -1677,9 +1679,11 @@ X86_EXTERN_FUNC(__imp__sub_001E7FF0);
 X86_FUNC(sub_001E7FF0) {
     uint32_t mgr = ctx.esi;
     coop::control::BeforeTriggers();  // a test's "stand": the player in a trigger as the triggers are tested
+    onslaught::BeforeLogic(mgr);      // onslaught: the level's triggers disarmed
     __imp__sub_001E7FF0(ctx, base);
     PartnerTriggers(ctx, mgr);
     coop::npcs::LogicTick(ctx);  // where the spawners' tick would make them: the host's enemies made here
+    onslaught::Tick(ctx);        // and onslaught's waves
     ragdoll::Tick(ctx, R32(kWorld) ? G<float>(R32(kWorld) + layout::kTimerDt) : 0.0f);  // blackquest: after the characters' bones are made, before they're drawn
 }
 
@@ -1828,6 +1832,7 @@ X86_FUNC(sub_001F45C0) {
 
 X86_EXTERN_FUNC(__imp__sub_001F45B0);
 X86_FUNC(sub_001F45B0) {
+    if (onslaught::BlockScript()) return Return(ctx, ctx.eax, 1);  // onslaught never ends in a complete
     uint32_t game = R32(kGame);
     if (game && ctx.ecx == game + kInLevel && !(R32(ctx.ecx + 0x0C) & 2) && R32(ctx.ecx + 0x08) != game + 0x2104C)
         SendFlow(2, 0, 0);

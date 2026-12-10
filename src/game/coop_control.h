@@ -16,6 +16,7 @@ void Init(uint16_t port);  // before boot
 bool Enabled();
 void Poll(X86Context& ctx);            // game thread, each frame: the commands, the aim
 bool Override(int port, input::Pad& pad);  // the pad thread: true when the channel gives the pad
+void Merge(input::Pad& pad);  // blackquest, vr_body.cpp: the channel's buttons and sticks over the controllers' (menu tests)
 void BeforeTriggers();  // game thread, before the logic tick 0x1E7FF0 tests the triggers
 void LevelReset();      // a level (re)loads: nothing of the old one is held
 

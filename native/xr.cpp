@@ -1080,8 +1080,9 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
     g_frame_begun = false;
     // the theater screen goes in front of the head each time play hands over to it (user: after quitting a level the
     // menu was off to the side, where the room's forward was at the start): from play's last views, upright, its
-    // yaw; before any play, ahead of the room's origin
-    static bool from_play = false;
+    // yaw; and at the game's start, ahead of the head wherever it is (user 2026-12-09: not where the room's forward
+    // was last run)
+    static bool from_play = true;
     static XrPosef screen_at{{0, 0, 0, 1}, {0, 0, -kScreenDistance}};
     if (Stereo() && !theater) {
         from_play = true;

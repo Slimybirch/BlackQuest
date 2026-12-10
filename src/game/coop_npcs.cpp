@@ -25,6 +25,7 @@
 #include "game/coop_shots.h"
 #include "game/coop_world.h"
 #include "game/layout.h"
+#include "game/onslaught.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -730,10 +731,11 @@ bool DevRespawn(X86Context& ctx, uint64_t name) {
 
 using namespace coop::npcs;
 
-// The joining copy's spawners make nothing of their own (eax the spawner, plain ret): the host says what lives
+// The joining copy's spawners make nothing of their own (eax the spawner, plain ret): the host says what lives.
+// Onslaught's neither: its waves make the enemies (onslaught.cpp)
 X86_EXTERN_FUNC(__imp__sub_001B3070);
 X86_FUNC(sub_001B3070) {
-    if (Owning()) return Return(ctx, ctx.eax, 0);
+    if (Owning() || onslaught::BlockSpawners()) return Return(ctx, ctx.eax, 0);
     __imp__sub_001B3070(ctx, base);
 }
 

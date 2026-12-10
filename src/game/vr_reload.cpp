@@ -236,7 +236,8 @@ const GunParts kWa2000 = {.mag = 81, .slide = 84, .travel = 0.07f, .mid = {0, -0
                           // (user: it slides home once its top reaches the well's bottom: the mouth 2.6 cm under the
                           // seated top, the line on 2.4 cm past it, 3 cm round it)
                           .hold = 0.02f, .depth = 0.05f, .seat_reach = 0.03f, .rack_out = {1, 0, 0}, .rack_len = kKnobLen,
-                          .rack_reach = 0.07f, .bolt = true, .hold_open = true};  // the user's hand 5-6 cm off it (play log 2026-11-23)
+                          .rack_reach = 0.07f, .bolt = false, .hold_open = true};  // the user's hand 5-6 cm off it (play log 2026-11-23)
+// (user 2026-12-09: the walther semi-automatic: racked after a reload only, not after each shot)
 // m249: the box 99 at the side under the feed (its belt, bones 102-111, stays in the gun), the handle 114
 const GunParts kM249 = {.mag = 99, .slide = 114, .travel = 0.07f, .mid = {0.025f, 0.035f, 0.128f}, .up = {0, 1, 0},
                         .top = 0.031f, .bottom = -0.045f, .rack_bone = 114, .rack = {0.035f, 0.077f, 0.082f},
@@ -1162,6 +1163,8 @@ bool M249Work(const std::string& code, int state, const float* hc, bool grip, bo
         // (the cover on the poses it's on mid-swing; at either end the ones for where it goes)
         if (held == 1 && (cover < 0.02f || cover > 0.98f)) down = cover >= 0.5f;
         u_from = held == 1 ? cover : belt;
+        // (user 2026-12-09: a grab of the belt lays it, nothing more to do with it)
+        if (held == 2) belt = belt_to = u_from = 0.98f;
         std::memcpy(from, hc, 12);
         took = true;
         xr::Pulse(0, 0.4f, 0.03f);

@@ -1199,7 +1199,16 @@ void LoadDiscGrips() {
     std::fclose(f);
     LOGR("vr arms: %zu grips from the disc's animations", g_disc_grips.size());
 }
+const RackGrip* FindGripFor(const std::string& code, const char* part);
+// (user 2026-12-09) the MP5's handle grip (the disc's came from a fire clip) and the P90's magazine grip (it turned the
+// hand round) are left to the hand as before; the walther racks with the G36's grip
 const RackGrip* FindGrip(const std::string& code, const char* part) {
+    const std::string g = GripCode(code);
+    if ((g == "MP1" && std::strcmp(part, "rack") == 0) || (g == "P90" && std::strcmp(part, "mag") == 0)) return nullptr;
+    if (g == "SNR" && std::strcmp(part, "rack") == 0) return FindGripFor("ASR", part);
+    return FindGripFor(code, part);
+}
+const RackGrip* FindGripFor(const std::string& code, const char* part) {
     LoadDiscGrips();
     if (auto d = g_disc_grips.find(GripCode(code) + ":" + part); d != g_disc_grips.end() && d->second.n) {
         static std::set<std::string> told;

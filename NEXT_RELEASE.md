@@ -12,4 +12,10 @@
 - Black Ops (silver guns): the game's own reload no longer takes over
 - The headset build reads the off hand's grips straight from the game's animations on your disc (no learning run)
 - M249: reloaded by hand like the real gun, every step on the game's own animation: box, top cover up, belt onto the tray, cover down, rack
-- Ragdoll deaths: enemies fall by where and with what they're hit (head, shoulders, legs, shotgun, grenades), over ledges, stopping at walls; VR settings > Enemies
+- Ragdoll deaths: enemies fall by where and with what they're hit (head, shoulders, legs, shotgun, grenades), over ledges, stopping at walls; VR settings > Enemies (off by default)
+- Menus in the game's own style: SINGLEPLAYER, CO-OP, OPTIONS, OPERATOR PROFILE, CREDITS, CHEATS, QUIT; no side window on the main menu
+- VR settings as pages of the game's Options (VR SETTINGS, CONTROLS, GRAPHICS); the in-game side window keeps only cheats, guns and dev tools
+- CO-OP page: host, join, Wi-Fi games, name, port, pick a mission in the game's own mission select and START MISSION at a difficulty
+- ONSLAUGHT (WIP, not finished): a waves mode on mission 1, chosen after picking the map
+- The pause menu is the same size as the main menu, and the main menu opens in front of you at every start
+- Walther: semi-automatic, no reload animation, racked after a reload only; grenade launcher reload fixed; MP5 handle and P90 magazine grips back as before; M249: grabbing the belt lays it

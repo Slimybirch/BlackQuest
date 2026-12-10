@@ -62,7 +62,8 @@ constexpr float kEyeRaise = 0.05f;
 // the paused game's menu (user 2026-11-26): a window fixed in the room ahead of the head as the pause comes up,
 // whichever way the game has turned; 2.5 ft wide 5 ft away (user: half the 5 ft at 2.5 ft, twice as far), then 30%
 // bigger (user 2026-11-26)
-constexpr float kMenuDistance = 1.52f, kMenuHalfWidth = 0.381f * 1.3f;
+// (user 2026-12-09: the same size as the title's menus: the theater screen's 3.2 m at 2.6 m, xr.cpp)
+constexpr float kMenuDistance = 2.6f, kMenuHalfWidth = 1.6f;
 // the settings panel beside it stays where the 5 ft menu at 2.5 ft had it (user: the panel is fine)
 constexpr float kPanelMenuDistance = 0.76f, kPanelMenuHalfWidth = 0.762f;
 // game thread: the game's rumble on the controllers (left motor the left hand, right the right), 0..65535

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include <strings.h>
 
@@ -27,6 +28,8 @@ using flash::Member;
 
 namespace game {
 void OpenCredits(const char* title_page);  // options_menu.cpp
+void OpenTitlePage(const char* title_page, int mode);  // options_menu.cpp: 7 CO-OP, 8 CHEATS
+void CoopMenuTick(X86Context& ctx, uint32_t ui, uint32_t root, const char* page, const char* title_page);  // vr_coop.cpp
 }
 
 namespace {
@@ -58,6 +61,17 @@ constexpr char kCreditsName[] = "CreditsButton";
 constexpr char kCreditsDepth[] = "101";
 constexpr char kCreditsText[] = "$RC_CREDITS";  // a string of ours, game::MenuText
 constexpr char kOptionsPage[] = "OptionsMenuXbox";
+// the front end plan (user 2026-12-09): the first stock button (CONTINUE MISSION, or NEW GAME with no save) shows
+// SINGLEPLAYER, which opens it as itself in place of the list; CO-OP under it, CHEATS (those set before a mission)
+// over QUIT, the stock ones moved down
+constexpr char kCoopName[] = "CoopButton";
+constexpr char kCoopDepth[] = "102";
+constexpr char kCoopText[] = "$RC_COOP";
+constexpr char kCheatsName[] = "CheatsButton";
+constexpr char kCheatsDepth[] = "103";
+constexpr char kCheatsText[] = "$RC_CHEATS";
+constexpr char kSingleText[] = "$RC_SINGLEPLAYER";
+constexpr int kCoopMode = 7, kCheatsMode = 8;  // options_menu.cpp's title pages
 constexpr float kPitch = 25.0f;  // between the stock buttons
 
 struct TitleMenu {
@@ -173,33 +187,160 @@ void ReportOnce(const char* page, const char* what) {
     LOGE("quit: %s, %s failed", page, what);
 }
 
+// (the front end plan, user 2026-12-09: the title menu's clips and buttons named once, a clip's place with it)
+void DumpMembers(X86Context& ctx, uint32_t value, const char* what) {
+    uint32_t members = flash::Members(ctx, value);
+    uint32_t slots = members ? R32(members + flash::kMemberSlots) : 0, table = members ? R32(members + flash::kMemberTable) : 0;
+    std::string line;
+    for (uint32_t i = 0; table && slots <= 0x1000 && i < slots; i++) {
+        uint32_t key = R32(table + i * flash::kMemberSize), v = R32(table + i * flash::kMemberSize + 4);
+        if (!key || key == flash::kDeletedName) continue;
+        char one[96];
+        if (flash::IsClip(v))
+            std::snprintf(one, sizeof one, " %s(clip %.0f,%.0f)", flash::NameText(key), double(G<float>(v + flash::kClipX)),
+                          double(G<float>(v + flash::kClipY)));
+        else
+            std::snprintf(one, sizeof one, " %s(%u)", flash::NameText(key), flash::Type(v));
+        line += one;
+        if (line.size() > 900) LOGR("menus: %s:%s", what, line.c_str()), line.clear();
+    }
+    if (!line.empty()) LOGR("menus: %s:%s", what, line.c_str());
+}
+
+// the title menu as made for this page load: its stock buttons in ring order, ours, SINGLEPLAYER opened or not
+struct Title {
+    uint32_t first_clip = 0;            // the first stock button's clip: another means the page loaded again
+    std::vector<uint32_t> stock;        // the stock button objects, top to bottom
+    std::string label;                  // the first's own text binding (CONTINUE MISSION or NEW GAME)
+    uint32_t coop = 0, cheats = 0, credits = 0, quit = 0;
+    bool sub = false;                   // SINGLEPLAYER opened: only the stock first shows
+    bool ready = false;
+};
+Title g_title;
+
+uint32_t ClipOf(X86Context& ctx, uint32_t button) { return Member(ctx, button, "movieClip"); }
+
+// a clip put at that many rows under the first, in its colours (the page fades them in together); far off when hidden
+void Place(uint32_t clip, uint32_t first, int rows, bool hidden) {
+    if (!flash::IsClip(clip)) return;
+    G<float>(clip + flash::kClipX) = G<float>(first + flash::kClipX);
+    G<float>(clip + flash::kClipY) = hidden ? 4000.0f : G<float>(first + flash::kClipY) + kPitch * float(rows);
+    if (clip != first) std::memcpy(HostPtr(clip + flash::kClipColours), HostPtr(first + flash::kClipColours), flash::kColoursSize);
+}
+
+void SetLabel(X86Context& ctx, uint32_t clip, const char* binding) {
+    if (uint32_t field = flash::FindField(clip, nullptr)) flash::Set(ctx, field, "variable", flash::String(ctx, binding));
+}
+
+// the ring as shown: the open SINGLEPLAYER alone, or every button top to bottom and round
+void Relink(X86Context& ctx) {
+    Title& t = g_title;
+    if (t.sub) return flash::Link(ctx, t.stock[0], t.stock[0]);
+    std::vector<uint32_t> ring = {t.stock[0], t.coop};
+    ring.insert(ring.end(), t.stock.begin() + 1, t.stock.end());
+    ring.insert(ring.end(), {t.credits, t.cheats, t.quit});
+    for (size_t i = 0; i < ring.size(); i++) flash::Link(ctx, ring[i], ring[(i + 1) % ring.size()]);
+}
+
+uint32_t AddCopy(X86Context& ctx, const TitleMenu& title, uint32_t root, uint32_t holder, const char* name,
+                 const char* depth, const char* text, const char* page) {
+    uint32_t button = Member(ctx, holder, name);
+    if (!button) button = CopyButton(ctx, title, holder, name, depth);
+    if (!button) return 0;
+    SetLabel(ctx, button, text);
+    CallGuest(ctx, flash::kRunActions, {R32(flash::kPlayer)});
+    uint32_t first = Member(ctx, root, title.first);
+    if (!first || !flash::Button(ctx, button, first)) return 0;
+    flash::Set(ctx, button, "actionSelectPage", flash::String(ctx, page));
+    return button;
+}
+
 void UpdateButton(X86Context& ctx, uint32_t ui, const TitleMenu& title, uint32_t root) {
     uint32_t holder = Member(ctx, Member(ctx, root, "Main"), "TextAnim");
+    {
+        static std::string dumped;
+        if (flash::IsClip(holder) && dumped != title.page) {
+            dumped = title.page;
+            DumpMembers(ctx, root, (std::string(title.page) + " root").c_str());
+            DumpMembers(ctx, holder, (std::string(title.page) + " TextAnim").c_str());
+        }
+    }
     uint32_t lead = Member(ctx, holder, title.last_clip);
     // none until Main places TextAnim
     if (!flash::IsClip(lead)) return;
-    uint32_t quit = Member(ctx, holder, kButtonName);
-    uint32_t credits = Member(ctx, holder, kCreditsName);
-    if (quit) Follow(quit, lead, 2);
-    if (credits) Follow(credits, lead, 1);
-    if ((quit && credits) || R32(ui + kPageLeaving) || R32(ui + kPageAsked) == 1) return;
-    const char* failed = quit ? nullptr : AddButton(ctx, title, root, holder, lead);
-    if (!failed && !(quit = Member(ctx, holder, kButtonName))) failed = "quit lookup";
-    if (!failed) failed = AddCredits(ctx, title, root, holder, lead, quit);
-    if (failed) {
-        ReportOnce(title.page, failed);
-    } else {
-        LOGI("quit: buttons added to %s", title.page);
+    Title& t = g_title;
+    uint32_t first = Member(ctx, root, title.first);
+    uint32_t first_clip = first ? ClipOf(ctx, first) : 0;
+    if (!flash::IsClip(first_clip)) return;
+    if (first_clip != t.first_clip) {
+        // a new load of the page: its stock buttons in their ring's order, read before ours change it
+        t = {};
+        t.first_clip = first_clip;
+        uint32_t last = Member(ctx, root, title.last);
+        for (uint32_t b = first; b && t.stock.size() < 8; b = Member(ctx, b, "buttonDown")) {
+            t.stock.push_back(b);
+            if (b == last) break;
+        }
+        if (uint32_t field = flash::FindField(first_clip, nullptr))
+            t.label = flash::NameText(R32(R32(field + kClipData) + flash::kFieldString));  // ("$FE_...")
     }
+    if (!t.ready) {
+        if (R32(ui + kPageLeaving) || R32(ui + kPageAsked) == 1) return;
+        const char* failed = nullptr;
+        if (!Member(ctx, holder, kButtonName)) failed = AddButton(ctx, title, root, holder, lead);
+        t.quit = Member(ctx, holder, kButtonName);
+        if (!failed && t.quit) {
+            t.credits = AddCopy(ctx, title, root, holder, kCreditsName, kCreditsDepth, kCreditsText, kOptionsPage);
+            t.coop = AddCopy(ctx, title, root, holder, kCoopName, kCoopDepth, kCoopText, kOptionsPage);
+            t.cheats = AddCopy(ctx, title, root, holder, kCheatsName, kCheatsDepth, kCheatsText, kOptionsPage);
+        }
+        if (failed || !t.quit || !t.credits || !t.coop || !t.cheats || t.stock.empty()) {
+            ReportOnce(title.page, failed ? failed : "the title buttons");
+            return;
+        }
+        SetLabel(ctx, first_clip, kSingleText);
+        Relink(ctx);
+        t.ready = true;
+        LOGR("menus: %s: SINGLEPLAYER, CO-OP, %zu stock, CREDITS, CHEATS, QUIT (its first's own text %s)", title.page,
+             t.stock.size(), t.label.c_str());
+    }
+    // the places, each tick (the page fades its clips in)
+    const int n = int(t.stock.size());
+    Place(t.coop, first_clip, 1, t.sub);
+    for (int k = 1; k < n; k++) Place(ClipOf(ctx, t.stock[size_t(k)]), first_clip, k + 1, t.sub);
+    Place(t.credits, first_clip, n + 1, t.sub);
+    Place(t.cheats, first_clip, n + 2, t.sub);
+    Place(t.quit, first_clip, n + 3, t.sub);
 }
 
-// a confirm on CREDITS: the options page it goes to loads as the credits, back to this title menu
+// SINGLEPLAYER opens in place (only the stock first, its own text and action), back closes it; CO-OP, CHEATS and
+// CREDITS go to the options page, loaded as theirs
 void UpdateCredits(X86Context& ctx, uint32_t ui, const TitleMenu& title, uint32_t root) {
-    if (R32(ui + kPageLeaving) || R32(ui + kPageAsked) == 1 || !InputTaken(ui)) return;
-    if (R32(ui + kMenuInput) != kInputConfirm) return;
-    uint32_t credits = Member(ctx, Member(ctx, Member(ctx, root, "Main"), "TextAnim"), kCreditsName);
+    Title& t = g_title;
+    if (!t.ready || R32(ui + kPageLeaving) || R32(ui + kPageAsked) == 1 || !InputTaken(ui)) return;
+    const uint32_t id = R32(ui + kMenuInput);
     uint32_t focus = Member(ctx, Member(ctx, root, "MyMenu"), "mFocusButton");
-    if (credits && focus == credits) game::OpenCredits(title.page);
+    if (id == kInputConfirm && !t.sub && focus == t.stock[0]) {
+        W32(ui + kMenuInput, 0);
+        t.sub = true;
+        SetLabel(ctx, t.first_clip, t.label.c_str());
+        Relink(ctx);
+        flash::Focus(ctx, t.stock[0]);
+        LOGR("menus: SINGLEPLAYER opened");
+        return;
+    }
+    if (id == kInputBack && t.sub) {
+        W32(ui + kMenuInput, 0);
+        t.sub = false;
+        SetLabel(ctx, t.first_clip, kSingleText);
+        Relink(ctx);
+        flash::Focus(ctx, t.stock[0]);
+        return;
+    }
+    if (id != kInputConfirm) return;
+    if (focus == t.credits) game::OpenCredits(title.page);
+    if (focus == t.coop) game::OpenTitlePage(title.page, kCoopMode);
+    if (focus == t.cheats) game::OpenTitlePage(title.page, kCheatsMode);
 }
 
 uint32_t ClipCharacter(X86Context& ctx, uint32_t root, const char* name) {
@@ -295,6 +436,9 @@ void Tick(X86Context& ctx, uint32_t ui) {
     if (R32(flash::kPlayerReady) != 1 || !R32(flash::kPlayer) || R32(ui + kPageReady) != kPageRunning) return;
     uint32_t root = flash::Level(flash::kMenuLevel);
     if (!root) return;
+    static const char* last_title = kTitleMenus[1].page;  // the title menu the CO-OP page goes back to
+    if (const TitleMenu* title = FindTitleMenu(page)) last_title = title->page;
+    if (InFrontEnd()) game::CoopMenuTick(ctx, ui, root, page, last_title);
     if (const TitleMenu* title = FindTitleMenu(page)) {
         ReleaseTitleAudio();
         UpdateButton(ctx, ui, *title, root);
@@ -310,15 +454,20 @@ namespace game {
 
 // prompts.cpp's string lookup: CREDITS's text, 0 for any other id
 uint32_t MenuText(uint32_t id) {
-    static const uint32_t kId = flash::StringId(kCreditsText + 1);
-    static uint32_t text = 0;
-    if (id != kId) return 0;
-    if (!text) {
-        std::string credits = app::Ui("CREDITS");
-        text = mem::AllocSystem(uint32_t(credits.size() + 1));
-        std::memcpy(HostPtr(text), credits.c_str(), credits.size() + 1);
+    // CREDITS and the front end plan's buttons (user 2026-12-09)
+    static const struct { const char* binding; const char* text; } kTexts[] = {
+        {kCreditsText, "CREDITS"}, {kSingleText, "SINGLEPLAYER"}, {kCoopText, "CO-OP"}, {kCheatsText, "CHEATS"}};
+    static uint32_t made[std::size(kTexts)] = {};
+    for (size_t i = 0; i < std::size(kTexts); i++) {
+        if (id != flash::StringId(kTexts[i].binding + 1)) continue;
+        if (!made[i]) {
+            std::string text = app::Ui(kTexts[i].text);
+            made[i] = mem::AllocSystem(uint32_t(text.size() + 1));
+            std::memcpy(HostPtr(made[i]), text.c_str(), text.size() + 1);
+        }
+        return made[i];
     }
-    return text;
+    return 0;
 }
 
 }  // namespace game

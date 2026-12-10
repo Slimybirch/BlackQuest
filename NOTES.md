@@ -3870,3 +3870,177 @@ reload animation. Built, not run on the headset.
 - In the game (user 2026-12-09: "perfect", commit it): VR settings > ENEMIES > RAGDOLL DEATHS (menu.cpp kVrRagdoll),
   `ragdoll` on by default; Enabled() reads it each call (was fixed at the first: the row now takes at the next
   death). The test build is kept on the headset for the user's own tests.
+
+### 2026-12-09: the front end in the game's own menus (the user's plan, TODO Phase 7), part 1
+- VR settings as pages of the game's options in the headset (options_menu.cpp kVrCaptions/kVrPages: VR SETTINGS,
+  CONTROLS, GRAPHICS, GENERAL in place of the touch and mouse pages; menu.cpp kVrRows, kControlsRows,
+  kVrGraphicsRows, pages 6-8). The side panel is CHEATS only and shows beside the pause menu (and for the first
+  launch setup), no more beside the title menu (vr_body.cpp VrPad).
+- Title menu (exit_menu.cpp, Title/Relink/Place): blacktitlemenu's root has continueButton, optionsButton,
+  profileButton (script objects, their movieClip the TextAnim clips continuemission_text -85, options_text -60,
+  operatorprofile_text -35: 25 apart), TriggerGamecode1-3, MissionMode, ChallengeMode (dumped once to the log,
+  "menus:"). The first stock button's text shows $RC_SINGLEPLAYER; a confirm on it is taken (kMenuInput 0) and
+  only it shows, with its own text ($FE_CONTINUEMISSION, or NEW GAME's) and action; back closes it. CO-OP under
+  it, the stock ones moved down a row each tick, then CREDITS, CHEATS, QUIT; the ring relinked to match.
+- CO-OP and CHEATS open the options page as theirs, as CREDITS does (options_menu.cpp OpenTitlePage, modes 7/8,
+  menu.cpp pages 9/10). CO-OP's rows (vr_coop.cpp CoopRow): STATUS, HOST (start/stop/leave), YOUR ADDRESS (A
+  copies), MISSION and START MISSION (not wired yet), JOIN ADDRESS, PASTE, CONNECT, GAMES ON THIS WI-FI (left/right
+  pick, A searches or joins), YOUR NAME, KEYS (left/right pick a key, A types it into the field being edited),
+  PORT. A row's confirm is told apart from right (rows::SetConfirm).
+- The control channel's pad (dev_control) is merged into the headset's pad now (coop::control::Merge in VrPad):
+  the menus driven from the PC (nc on the headset) for screenshots. Seen on the headset: the title list, CO-OP,
+  CHEATS, VR SETTINGS pages, SINGLEPLAYER opening to CONTINUE MISSION and back.
+- Next: MISSION (the game's mission select through it, its choice brought back, a thumbnail), START MISSION,
+  STANDARD / ONSLAUGHT after a map (Onslaught from the agent's worktree), the game's own name entry for typing.
+- Co-op missions (next, not built): START MISSION can use coop::LoadMission(ctx, level id, difficulty, 1) (the
+  front end's own transition, 0x20DCA0); missions 0-7 map to level ids through 0x288648; the game's pick sits at
+  [0x2D45F0]+0x2020C, the Difficulty page's start is 0x124CF0 (difficulty.cpp). CoopRow has no ctx: a request to
+  be served on the game thread. Mission names from Language/Strings/MainUS.bin (u32 count +8, offsets from +0x10,
+  id then latin-1 text; read in the scratchpad): veblensk city street 0xCF4A7AD1, naszran town 0xBF208E5E,
+  treneska border crossing 0xB84D4A47, graznei bridge 0x512EEF72, naszran foundry 0x56432B6B, vratska dockyard
+  0x2629DFE4, tivliz asylum 0xC827BEC8, spetriniv gulag 0xC191F2E3 (the missions' order to check against 0x288648).
+  Plan: MISSION's A goes to the game's MissionModeSelect, its pick brought back when it reaches Difficulty (a
+  co-op flag), its name and the select's thumbnail shown; START MISSION asks LoadMission with the pick.
+- Co-op missions wired (vr_coop.cpp CoopMenuTick, from exit_menu.cpp's front end tick): MISSION steps through the 8
+  (left/right) or A opens the game's own MissionModeSelect (the options page's mstrPageBack set to it, then a back);
+  its A is taken there, the mission it shows read at [0x2D45F0]+0x2020C, and the options page loaded as CO-OP again
+  with it (OpenTitlePage, mstrPageBack, a back). Going on to Difficulty and backing from there returned to the select:
+  the take on the select's own A is what works. Missions 1-8 = levels 0,1,5,3,4,6,7,8 (0x288648); names are the
+  strings file's FE_LEVELNAME<level> (the format string in the xbe, ids hashed with 0x2AC908's table): Veblensk City
+  Street, Treneska Border Crossing, Naszran Town, Naszran Foundry, Tivliz Asylum, Vratska Dockyard, Graznei Bridge,
+  Spetriniv Gulag. START MISSION (left/right the difficulty) calls coop::LoadMission on the game thread. Headset:
+  picked Vratska Dockyard in the game's select, back on CO-OP with it, START: "loading host mission 6 difficulty 1",
+  play began. No thumbnail on CO-OP yet (the game's select shows its map).
+
+### 2026-12-09: Onslaught (waves mode) on mission 1
+
+User (2026-12-09): the level's own start, loadout, pickups and enemy spawners (no marker editor), random spawners per
+enemy, the caption and objective as Onslaught's, night, other missions' enemies, waves growing, a prize every 3
+waves, then ENDLESS.md's lives and readout. Built, not run (no headset in this session). Code: src/game/onslaught.cpp/.h.
+
+- **How it's on**: onslaught::SetRequested(true) before mission 1 loads (the front end, to wire: another session's
+  menus), or the dev marker dev_onslaught. Active() once level 0 is in play (world+0x5AE0 0x1C, the game's state the
+  in-level one); LevelReset (coop_world.cpp's, from the loader's bullet reset 0x1CEED0) ends it, a retry starts it
+  again.
+- **The script off** (hooks in existing wrappers, no recompile): each logic tick (0x1E7FF0, coop_world.cpp) first
+  the manager's two trigger lists (+0x48/+0x4C, counts u16 +0/+2: the dispatcher's own loops, read in its
+  recompiled body: armed byte +0x11C, mode +0x120, `call [vt+0x48]`) disarmed, all but visibility zones (mode 4) and
+  triggers with a look output (vtables 0x28F0A4/0x28F0E0, coop_world.cpp's SetsTheScene); objective actions 0x1C2290
+  skipped; level complete 0x1F45B0 refused; the spawners' tick 0x1B3070 makes nothing (coop_npcs.cpp, as the joining
+  copy's). Type 11's test is 0x1C9370, type 67's 0x1C8B40 (vtables 0x28EF88/0x28EB40 +0x48, read from the xbe).
+- **Spawners**, read in the recompiled 0x1B3070 / 0x1B3030 / 0x1B2BC0 / 0x1B2640 (S:/BlackQuest/generated/game,
+  partition 44): 0x1B3070 (eax the spawner) needs +0x28 on, +0x2C left, +0x2A/+0x2B set, no live character at +0x24
+  (state 0 or 1), its timer +0x30 down (interval +0x34), then 0x1B3030; that (esi the spawner) calls 0x1B2BC0(AI+0xFA4,
+  [+0x18], [+0x1C], [+0x40], [+0x44]; ecx byte +0x14, ebx +0x10, edi +0x38, dl +0x29), al 1 and +0x24 the character
+  when made. 0x1B2BC0 jumps by [[+0x18]] through 0x1B2D00: 0 0x1B2AF0 (type 0x1F CAE, a sniper's BG1_SNR given:
+  0x54461524B8230000), 1 0x1B29D0 (0x1E TOM), 2 0x1B2A60 (0x1D MAT), 3-9 0x1B2970 0x1B2910 0x1B28B0 0x1B2870 0x1B2810
+  0x1B27B0 0x1B2750 (pushing 0x24-0x2A into 0x1B2640). 0x1B2640 takes [esp+0x14]/[esp+0x18] (the spawner's
+  +0x40/+0x44, traced through the pushes) as the weapon's name, the descriptor data's +0x20/+0x24 when both 0;
+  +0x5D/+0x5C give hand grenades (+0x286). Types' names at 0x288A10 (8 bytes each, base 40): 0x24 REG, 0x25 SOL,
+  0x26 SHK, 0x27 LRG, 0x28 SHD, 0x29 COM, 0x2A ELT; 1-0x22 the BC1_* models, 0x23 TESTCHAR.
+- **Classes per level** (scratch script: each level's StLevel.bin, LevelDat.bin, Unit_01.bin searched for the packed
+  names): only StLevel.bin has them. Level 0: SOL LRG. 1: REG SOL SHK LRG. 3: SOL SHK LRG. 4: SHD COM. 5: SOL LRG COM.
+  6: SOL ELT. 7: SHK ELT. 8: SHK SHD COM ELT. The shotgun heavies (SHK), riot shields (SHD), commandos (COM) and
+  elites (ELT) aren't in mission 1's resources; MakeBody's check (0x17FC0 on the resources' +0x24 with the type's
+  name) is what the game's type loader 0x1C4C30 asks too. Loading one would take its definition, model, textures and
+  animations out of another level's StLevel.bin (2-2.5 MB packages) into level 0's dictionaries: not tried.
+  **Stand-ins** (onslaught.cpp kKinds): rifleman (the spawner's own), shotgunner (SHG, health x1.6, from wave 3),
+  sniper (SNR, far spawners, from 4, 2 at most), machine gunner (HVY, x2.5, from 5, 2), rocketeer (RPG, from 7, 1);
+  every kind's health x(1 + 0.05 a wave), at most x2. The gun through the spawner's +0x40/+0x44 for that one spawn
+  (put back after), its world model first through weapons.cpp's EnsureWorldModel (now weapons::EnsureGunModel), so a
+  gun the level lacks comes from another level's Guns.bin. Mission 1's first person banks (Levels\Level_00\fpguns):
+  AK1 AK5 AS5 ASR BNS HV5 HVY PS5 PST RPG SH5 SHG SM5 SMG SN5 SNR (the disc's listing).
+- **Waking them**: 0x1BE350 (eax the character, push the level, ret 4): its controller's +0x90 1 (an AI) and
+  [+0x648]+0x60 raised to the level (TakeDamage's calls 0x1E7667... push 2-4). Onslaught gives 4 at birth and every
+  5 s. Whether that sends them to the player is not known: an enemy never within 25 m for 70 s is let go (0x1DA1A0,
+  as co-op does) and another made (snipers and rocketeers kept).
+- **Waves**: wave N has 4 + 2(N-1) enemies (40 at most), at most 2 + N alive at once (10 at most), one each 1.3 s
+  while the pool's living enemies are under 12 and 2 behaviour slots are free (coop_npcs.cpp's cull note: 16 living,
+  16 slots). The first 14 s after play starts (the caption, the start's hint), 9 s between waves. A spawner is picked
+  at random among the level's enemy ones (kind 3-9) with none of its own alive and not refused before (it made
+  nothing, or an ally: let go); weighted by where its last one came out (learned: the spawners' own place isn't
+  known): under 12 m from the player 0.15, 12-70 m 3, past 70 m 1, past 90 m 0.4, never used 1.5; snipers like 30 m
+  and more. Each spawn logged: kind, class, health, spawner, place, distance.
+- **Prize** every 3rd wave: the left wrist's card (vr_totest.cpp's card and the gun hand's ray, held a second): two
+  of GK1 MGN M16 MP1 P90 RM1 SM3 GRL (none in mission 1's banks; weapons::GiveCode, DoGive's way: the slot not in
+  hand), HEALTH PACKS (player +0x8E1 to 3) or 4 GRENADES (+0x286, 9 at most). The next wave waits for it (the game
+  goes on: no enemy is left). Flat (no headset): health packs after 20 s; any: after 60 s. dev_onslaught_prize_<n>
+  picks n (0-3) 3 s in.
+- **Lives**: 3. coop::life::HoldDeath also holds a death while a life is left (onslaught::HoldDeath), alone too;
+  4.5 s later coop::life::Revive and the player put at the start (feet, world+0x1C0, controller yaw, as
+  PlaceByPartner), health 100. A scripted death becomes a plain one in Onslaught (0x1D54C0). The third: GAME OVER:
+  WAVE N REACHED and the game's failed page (retry starts Onslaught again). In co-op each copy keeps its own lives.
+- **Readout**: hints in the hud's hint box (as vr_silencer.cpp's ShowGameHint, our number 0x7F01, red), queued one at
+  a time: the start's ONSLAUGHT - OBJECTIVE: SURVIVE, WAVE N: M ENEMIES, WAVE N CLEARED, the prize, BACK IN: n LIVES
+  LEFT, GAME OVER. The wrist's strip (vr_totest.cpp DrawTip, when no launcher's hint) WAVE n ENEMIES n LIVES n.
+- **Caption**: the strings file (Language\Strings\MainUS.bin: u32 count at +8, offsets from +0x10, each an id then
+  the text) read with a scratch script: "4 days earlier" 0x13578A67 -> "onslaught", "07:36hrs" 0x3B12312A ->
+  "23:40hrs", "find the shotgun" 0x06DD643B -> "survive" (in case an objective still shows), through 0x1F3A80
+  (prompts.cpp) while requested and in level 0 (or no level yet). Other night times on the disc: 19:38, 18:37,
+  19:14, 18:27, 03:01. Each replacement logs once ("onslaught: string ...").
+- **Night**: the game has no time of day (its look is the level's textures, prelit colours, fog and the scene look
+  triggers 31/32). The full screen filter ([0x2D1990]+0x830A0, colours 0x2AD690: mode 0 white strength 0, 3/4 red,
+  5/6 blue-white 0.7/0.5, 7 orange, 9 the death's red; run by 0x15E260) is the hits' and low health's: not used. So
+  the renderer: every pixel shader's last lines (vulkan.cpp VrShaderHooks) take ext.z/ext.w: the colour toward its
+  luma times (0.62 0.74 1.0) by w (0.55), then times z (0.34; the gun in the hand x1.6). Set for world draws, the gun
+  list and the lists' draws without depth (the sky), not for additive ones (Xbox D3DBLEND_ONE 1: flashes, fire,
+  tracers, explosions) nor the hud. dev_onslaught_night_<percent> sets z (0 none).
+- **Co-op**: the waves run on the host only (coop::npcs::HostsEnemies, or offline); the joining copy plays them as
+  puppets of the same spawners (a puppet comes with its spawner's own gun, its health the host's). The joining copy
+  must have Onslaught requested too (night, caption, no script, lives): the front end's to send.
+- **Unverified** (nothing ran): that disarming triggers leaves the street as it should (doors the script opens stay
+  shut?), whether any enemy is placed without a spawner, the enemies finding the player, AI with SHG/SNR/HVY/RPG,
+  night's look and strength, the hint box's red, the card, a respawn's place and controls, the string ids at the
+  caption.
+- Test events: onslaught_start, onslaught_wave, onslaught_cleared, onslaught_prize, onslaught_life_lost,
+  onslaught_respawn, onslaught_game_over. APK: S:\BlackQuest\out\onslaught\BlackQuest-Onslaught.apk.
+- **Headset smoke test** (the ragdoll test build, where mission 1 is always Onslaught: its files folder named
+  blackquest.ragdoll, dev_onslaught_off for the plain mission; dev_autostart, dev_fakehands, dev_control's teleport
+  -5.0 -0.33 63.0 to the street). Caption ONSLAUGHT then VEBLENSK CITY STREET 23:40HRS seen; night seen (dark,
+  moonlit; fire and the hud bright); 73 enemy spawners; waves 1-3 made, cleared by the squad mates' fire (mission 1
+  has two allies, types 0x1E 0x1D), a shotgunner made with its gun (no crash, 2.7 h in one run). Mission 1's enemies
+  are type 0x24 REG (the StLevel.bin name scan missed it). The player's health is 1200 there (respawn now restores the
+  start's, not 100).
+- **A spawner's place**: +0x20 a record (also the descriptor's data, [+0x18]+4): +0x10 x y z, +0x1C yaw degrees,
+  +0x20 its name, +0x28 the gun's name, +0x40 three floats (10 30 10), +0x53 a path count (+0x30), +0x5C grenades;
+  a character's first place matched it. +0x1C of every spawner: one shared record (+0x30 the player's start).
+  PickSpawner now weights by it (15-45 m wanted).
+- **Broken: the enemies don't fight.** Onslaught's enemies stand where they come out and never shoot (22-38 m from
+  the player in the open street for minutes, health unchanged), triggers disarmed or not. Their controllers'
+  action (+0x648, set by the 0x18A0xx setters; 0x1BE350's alert needs it) stays 0; in the plain mission the level's
+  own enemies and allies have one at times. What gives a fresh enemy its first action is the next research (who
+  calls 0x18A0xx for a script's spawn; the controller's +0x11C target, filled for allies and the plain enemies).
+- Onslaught's idle enemies (2026-12-09, me, headset runs with dev_onslaught_aitrace): a character's AI brain is its
+  controller +0xED0: a stack of requested actions (count +0x4C0, ids 0-0x49, 0x4A none; the actions' objects from
+  +0x718; 0x1874E0 pushes, eax the id, the brain its argument; 0x187290 gives the top its turn, through the action
+  object's table; 11 setters write the current action at controller +0x648: 0x189FC0, 0x18A050, 0x18A110,
+  0x18A600, 0x18A9B0, 0x191500, 0x191AC0, 0x1923F0, 0x198970, 0x199D80, 0x19A370). A level's enemy gets base action
+  34 as it's set up (0x18D920 from 0x18D97F; allies 70, 71), then its AI pushes 22, 12, 35, 37, 15... Onslaught's
+  spawns get no push at all, and their controllers are pooled: the brain holds a dead enemy's stack, 4 deep, the
+  current action 0. Clearing it and pushing 34 (dev_onslaught_brain) fills it 4 deep as the level's own (the push
+  runs the action's start, which pushes its own), but they still idle: something else the level's set-up does is
+  missing, likely the AI manager's update list or the encounter's activation. Next: trace what calls 0x18D920 for a
+  level enemy (0x1959F6, 0x1CC970, 0x1D2464) and what that caller does besides.
+- Onslaught's enemies, found (2026-12-09, headset runs of 45 s): 0x29 (TakeDamage's 0x1CC930 call) is the dead's
+  class, not a fight behaviour (npcs' "type" is the character's +0x394: REG 36/37; dev_onslaught_fight keeps the
+  try). A level's own REG at the start stands still too till it sees the player. Put 6 m ahead facing the player
+  (dev_onslaught_near) they fight at once (health 1200 to 8 in 10 s): the AI runs, they never saw the player. Now each
+  spawn is brought in (BringIn) toward the player along its spawner's side, to the first of 18/14/10 m with floor
+  under it and a clear line to the player's eyes (0x1DAFF0), facing it (0x1CCCA0), at its spawn and every 5 s while
+  it has no action; spawners with a clear line weighted x25. Seen: brought in from 97 and 38 m, actions taken, the
+  player hit (1200 to 992); some still find no spot and idle. The menus call it ONSLAUGHT (WIP).
+- (user 2026-12-09 late) Ragdolls off by default: `ragdoll` false, its toml key now `ragdoll_deaths` (the old key was
+  saved on while it defaulted on). The side panel: never on the front end now (the first launch's setup shows at the
+  first pause); beside the pause menu only the cheats used in a mission, the guns and the dev tools; its CO-OP tab
+  gone (the title menu's CO-OP page; dev_coop_tab still opens it), the unlocks only on the title menu's CHEATS page.
+- (user 2026-12-09 late) The pause menu's plane the theater screen's size and distance (xr.h kMenuDistance 2.6 m,
+  kMenuHalfWidth 1.6 m: 3.2 m wide, as kScreenMetres at kScreenDistance); the panel beside it where it was. The
+  first launch's setup back on the front end (before the game; and when FIRST LAUNCH SETUP asks). The theater screen
+  placed ahead of the head at the game's start (xr.cpp from_play starts true), not at the room's origin.
+- (user 2026-12-09 late, from play) M249: the belt goes on by how far the hand has gone (any way, one for one, over
+  the poses' length), not by the hand's way along the poses' line (lifting and moving it right never laid it). MP5's
+  handle and P90's magazine: the disc grips left out (FindGrip: the MP5's came from a fire clip 8.5 cm off, the P90's
+  turned the hand round), the hand as before. Walther: semi-automatic (kWa2000 .bolt false: racked after a reload
+  only), every FP_SR_ clip but its idle run to its end (no reload or cocking animation), racked with the G36's grip.
+  Launchers: their draw (S_102) no longer skipped (the grenade launcher's reload rides the game's drawn off hand:
+  "GRL palms ... left 0.026 -0.776 -0.723" right after the skipped draw).

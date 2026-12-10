@@ -1,4 +1,4 @@
-# Endless mode
+# Endless mode (ONSLAUGHT, renamed by the user 2026-12-09)
 
 A replayable survival mode on the campaign's maps, its own project inside BlackQuest (user, 2026-11-24; made a
 project of its own 2026-11-27). Add ideas under **Ideas** as they come; once one is agreed it moves into **Design**,
@@ -17,6 +17,10 @@ and the work goes into **Plan**. It comes after co-op (Phase 9) is solid.
 - (2026-11-27) Text on screen: game start, each wave, a life counter, and so on.
 - (2026-11-27) Co-op: health packs shared. Reach your hand out to your buddy and press the health pack button
   (right stick down): the pack goes to them.
+
+- (2026-12-09) Its name: **Onslaught** (not Firefight: Halo's; not zombies, just waves of enemies). Chosen from the
+  front end: after picking a map, STANDARD MISSION or ONSLAUGHT; in co-op the mission reads "Veblensk City Street
+  (Onslaught)" (TODO.md Phase 7, the front end plan).
 
 ## Design (to agree)
 
@@ -52,7 +56,47 @@ and the work goes into **Plan**. It comes after co-op (Phase 9) is solid.
   placed encounters.
 - A HUD counter (lives, wave): the hud's message box (0x12B800) or our own text on the hud plane.
 
+### Found (2026-12-09, on mission 1; how each was found is in NOTES "Onslaught (waves mode) on mission 1")
+
+- **Spawners** (the logic manager *0x2D45D0: arrays +0x78/+0x7C, counts u16 +0x18/+0x1A). A spawner: +0x08 its name
+  (the name of every character it makes), +0x18 its descriptor ([+0] the kind, 0-9), +0x24 its last character, +0x28
+  on (the script sets it), +0x2C spawns left (-1 endless), +0x30/+0x34 its timer and interval, +0x40/+0x44 a weapon
+  name over the descriptor's own (0: the descriptor's +0x20/+0x24). Its tick 0x1B3070 (eax it) spawns through
+  0x1B3030 (esi it; al made, the character at +0x24) -> 0x1B2BC0, which jumps by the kind (table 0x1B2D00): 0-2 the
+  squad mates CAE TOM MAT (types 0x1F 0x1E 0x1D), 3-9 the enemy classes REG SOL SHK LRG SHD COM ELT (types 0x24-0x2A,
+  0x1B2970 ... 0x1B2750, each through 0x1B2640 -> 0x1AF880 with its type; the type names at 0x288A10).
+- **Which classes each level carries** (their packed names in Levels\Level_NN\stg_0001\StLevel.bin): level 0 SOL,
+  LRG; 1 REG SOL SHK LRG; 3 SOL SHK LRG; 4 SHD COM; 5 SOL LRG COM; 6 SOL ELT; 7 SHK ELT; 8 SHK SHD COM ELT. So
+  mission 1 has two enemy classes. Another level's class (the shotgun heavies SHK, the riot shields SHD) would need
+  its type definition, model, textures and animations loaded from that level's StLevel.bin into level 0's
+  resources, as weapons.cpp loads another level's Guns.bin for world models: not done; a type not in the level's
+  resources makes 0x1AF880 fail (MakeBody's check, coop_npcs.cpp). Stand-ins: the two classes with other guns
+  (through +0x40/+0x44) and more health.
+- **Waking an enemy**: 0x1BE350 (eax the character; a level, ret 4) raises its AI's alert ([controller+0x648]+0x60)
+  to the level; the game's hits use 2-4. Nothing else sends a spawned enemy to the player (unverified that it does).
+- **Any gun in any level** already works (weapons.cpp: every level's table holds all 17; the bank from another
+  level's folder, the world model from another level's Guns.bin): the prize's guns are the ones mission 1 lacks.
+- **The player's death and respawn**: coop_life.cpp's hold (0x1BD360, 0x1C6410, 0x1F45C0) and Revive, then the
+  player put at the start (feet +0xA0, world+0x1C0, the controller's yaw world+0x520+0x18).
+- **The script off**: the logic tick's trigger lists (mgr +0x48/+0x4C, counts u16 +0/+2), each tested through its
+  vtable's +0x48 when armed (+0x11C); objective actions 0x1C2290; level complete 0x1F45B0.
+- **The caption**: strings by id through 0x1F3A80 (prompts.cpp): "4 days earlier" 0x13578A67, "veblensk city
+  street" 0xCF4A7AD1, "07:36hrs" 0x3B12312A, "new primary objective" 0x2A4A8C90, "find the shotgun" 0x06DD643B.
+- **Night**: the game has no time of day; a level's look is its textures, prelit colours, fog and the trigger zones
+  of types 31/32 (world+0x5C90/0x5C98). The full screen colour filter ([0x2D1990]+0x830A0, modes' colours at
+  0x2AD690, run by 0x15E260) is the damage/low health tint and fights them. Night is the renderer's: every world and
+  gun draw's colour darkened and turned moonlit in its pixel shader (vulkan.cpp, DrawConstants ext.z/w), additive
+  draws (flashes, fire, explosions, tracers) left bright, the hud untouched.
+- **Caps**: the pool's living list holds 16 (0x1E6860 culls one to make room), the AI's behaviour slots 16
+  ([0x2D1988]+0x22C48+0x7C); Onslaught keeps at most 10 alive at once and 2 slots free.
+
 ## Plan
 
-Not started. First step when it starts: the research above on mission 1, then the spawn editor (markers saved and
-drawn), then waves of one enemy kind.
+- [x] (2026-12-09, built, not run) Onslaught on mission 1 (src/game/onslaught.cpp): the user chose the level's own
+  start, loadout, pickups and spawners (no marker editor), random spawners per enemy, night, the caption, waves with
+  stand-ins, a prize every 3 waves on the wrist card, 3 lives. Switched on by onslaught::SetRequested (the front end,
+  to wire) or dev_onslaught.
+- [ ] Headset run: enemies' way to the player, the spawners' places, night's strength, the prize, respawn.
+- [ ] The front end's choice and co-op's label; the joining copy told; the waves shared in co-op.
+- [ ] Other missions' enemy classes loaded into level 0 (research above).
+- [ ] More maps; the waves' pickups.
