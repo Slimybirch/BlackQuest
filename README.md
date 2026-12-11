@@ -2,7 +2,7 @@
 
 *Formerly BlackQuest.*
 
-A standalone Meta Quest 3 VR port of *Black* (Criterion, 2006), the original Xbox version, running natively on
+A PCVR, Steam Frame, and standalone Meta Quest 3 VR port of *Black* (Criterion, 2006), the original Xbox version, running natively on
 the headset. It is built on [black-android](https://github.com/ranggacasper/black-android): the game's x86 code is
 statically recompiled to C++ with [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) and built for arm64,
 with OpenXR for the headset and Vulkan for drawing.
