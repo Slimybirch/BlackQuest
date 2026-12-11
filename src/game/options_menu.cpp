@@ -42,14 +42,14 @@ namespace {
 // as menu.cpp's pages, but for the cheats: those are in the panel the touch controls' gear button opens. The
 // credits are a page with no button here, the title menu's CREDITS opens it
 const char* const kCaptions[] = {"GRAPHICS", "TOUCH CONTROLS", "GENERAL", "MOUSE AND KEYBOARD", "CHEATS", "CREDITS",
-                                 "CO-OP", "CHEATS", "MISSION MODE"};
-constexpr int kPages[] = {0, 1, 2, 3, 4, 5, 9, 10, 11};
+                                 "CO-OP", "CHEATS", "MISSION MODE", "ONSLAUGHT DIFFICULTY"};
+constexpr int kPages[] = {0, 1, 2, 3, 4, 5, 9, 10, 11, 12};
 // in the headset the touch and mouse pages give way to the VR settings' own (user 2026-12-09: the VR settings in the
 // game's options, the side panel keeping only the cheats): menu.cpp's pages 6 to 8. Modes 6 to 8 are the title
 // menu's own pages, opened from its buttons (exit_menu.cpp): CREDITS, CO-OP, CHEATS (the ones set before a mission)
 const char* const kVrCaptions[] = {"VR SETTINGS", "CONTROLS", "GRAPHICS", "GENERAL", "CHEATS", "CREDITS",
-                                   "CO-OP", "CHEATS", "MISSION MODE"};
-constexpr int kVrPages[] = {6, 7, 8, 2, 4, 5, 9, 10, 11};
+                                   "CO-OP", "CHEATS", "MISSION MODE", "ONSLAUGHT DIFFICULTY"};
+constexpr int kVrPages[] = {6, 7, 8, 2, 4, 5, 9, 10, 11, 12};
 const char* Caption(int i) { return xr::Active() ? kVrCaptions[i] : kCaptions[i]; }  // i: the mode less one
 int PageOf(int mode) { return xr::Active() ? kVrPages[mode - 1] : kPages[mode - 1]; }
 constexpr int kEntries = 4;

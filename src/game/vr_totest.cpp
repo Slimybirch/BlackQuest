@@ -20,6 +20,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "game/onslaught.h"
+#include <cfloat>
 #include "game/vr_totest_md.h"  // generated from TOTEST.md (tools/embed.py)
 #include "xr.h"
 
@@ -220,6 +221,81 @@ void DrawTip() {
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(2);
 }
+// onslaught's score strip (xr.cpp shows it at the hud's top middle): the score and cash, white on a dark band, the
+// last award ("+200 HEADSHOT") in amber beside it for a moment
+void DrawScore() {
+    xr::SetDollar(false);
+    if (!xr::Stereo() || !OnslaughtScoreWanted()) return;
+    if (OnslaughtGameFont()) {
+        // the banks are the game's (ons_hud.cpp): only the cash's green dollar, from the user's picture
+        if (!OnslaughtCash()) return;
+        // (user 2026-12-10: the "$" of the first strips, a little bigger, green; the picture's one dropped)
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        ImFont* font = ImGui::GetFont();
+        const float px = float(xr::kDollarPx);
+        const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, 0, "$");
+        dl->AddText(font, px, ImVec2(xr::kDollarX + (px - ts.x) / 2, (px - ts.y) / 2), IM_COL32(70, 220, 90, 255), "$");
+        xr::SetDollar(true);
+        return;
+    }
+    std::string score, award;
+    OnslaughtScoreLine(score, award);
+    const float W = float(xr::kScoreW), H = float(xr::kScoreH);
+    ImGui::SetNextWindowPos(ImVec2(0, float(xr::kScoreY)));
+    ImGui::SetNextWindowSize(ImVec2(W, H));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 18.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 6));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(10, 12, 14, 150));
+    ImGui::Begin("##score", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::SetWindowFontScale(1.0f);
+    const float em = ImGui::GetFontSize();
+    ImGui::SetWindowFontScale(54.0f / em);
+    ImVec2 ts = ImGui::CalcTextSize(score.c_str());
+    float y = award.empty() ? (H - ts.y) / 2 : 4;
+    ImGui::SetCursorPos(ImVec2((W - ts.x) / 2, y));
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(235, 235, 235, 255));
+    ImGui::TextUnformatted(score.c_str());
+    ImGui::PopStyleColor();
+    if (!award.empty()) {
+        ImGui::SetWindowFontScale(40.0f / em);
+        ImVec2 as = ImGui::CalcTextSize(award.c_str());
+        ImGui::SetCursorPos(ImVec2((W - as.x) / 2, y + ts.y));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(240, 190, 80, 255));
+        ImGui::TextUnformatted(award.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    // the lives, under the health
+    const int lives = OnslaughtLives();
+    if (lives < 0) return;
+    const std::string l = "LIVES " + std::to_string(lives);
+    const float LW = float(xr::kLivesW);
+    ImGui::SetNextWindowPos(ImVec2(float(xr::kLivesX), float(xr::kScoreY)));
+    ImGui::SetNextWindowSize(ImVec2(LW, H));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 18.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 6));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(10, 12, 14, 150));
+    ImGui::Begin("##lives", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::SetWindowFontScale(58.0f / ImGui::GetFontSize());
+    ImVec2 ls = ImGui::CalcTextSize(l.c_str());
+    ImGui::SetCursorPos(ImVec2((LW - ls.x) / 2, (H - ls.y) / 2));
+    // (the last life in red)
+    ImGui::PushStyleColor(ImGuiCol_Text, lives <= 1 ? IM_COL32(240, 85, 75, 255) : IM_COL32(235, 235, 235, 255));
+    ImGui::TextUnformatted(l.c_str());
+    ImGui::PopStyleColor();
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+}
 }  // namespace
 void VrTotestCardPass(bool on) { g_card_pass = on; }
 
@@ -232,6 +308,7 @@ void VrTotestUi() {
     VrIconsUi();
     VrTagsUi();
     DrawTip();
+    DrawScore();
     if (OnslaughtCardWanted()) return OnslaughtCardUi();
     if (!Opt().vr_totest) return;
     std::lock_guard lock(g_lock);

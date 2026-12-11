@@ -50,6 +50,7 @@ struct Options {
     std::string coop_nickname = "Player";
     std::string coop_host;  // the last host joined (ip:port), the JOIN row's
     uint32_t coop_max_players = 4;  // the host's cap, 2 to 8
+    uint32_t onslaught_won = 0;     // onslaught: a bit per difficulty survived (each unlocks the next: user 2026-12-10)
     uint32_t vr_vignette = 0;   // vr: the view's edges darkened while moving or turning: 0 off, 1 low, 2 medium, 3 high
     bool vr_seated = false;     // vr: played sitting: the view at standing height, no real crouch
     // vr: the render resolution lowered while frames run late (a big fight: user 2026-12-07, 29-44 fps), up to

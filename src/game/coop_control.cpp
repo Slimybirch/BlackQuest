@@ -33,6 +33,7 @@
 #include "core/log.h"
 #include "game/coop.h"
 #include "game/coop_control.h"
+#include "game/onslaught.h"
 #include "game/coop_life.h"
 #include "game/coop_net.h"
 #include "game/coop_npcs.h"
@@ -40,6 +41,7 @@
 #include "game/coop_world.h"
 #include "game/layout.h"
 #include "xdk/hle.h"
+#include "xr.h"
 
 using namespace kernel;
 
@@ -623,6 +625,24 @@ std::string Run(const std::string& line) {
         LOGR("ctl: flow %s", a[1].c_str());
         return "asked " + a[1];
     }
+    if (c == "view") {  // view <yaw deg> <pitch deg> | off: the headset's look overridden (a headset on a desk)
+        if (a.size() > 1 && a[1] == "off") return xr::SetDevView(false), "view off";
+        if (a.size() < 3) return "error view <yaw> <pitch> | off";
+        xr::SetDevView(true, float(std::atof(a[1].c_str())) * 0.0174533f, float(std::atof(a[2].c_str())) * 0.0174533f);
+        return "view set";
+    }
+    if (c == "fire") {  // fire <trigger id hex>: armed and fired as if stood in
+        if (a.size() < 2) return "error fire <id>";
+        return FireTrigger(*g_ctx, std::strtoull(a[1].c_str(), nullptr, 16)) ? "fired" : "not fired";
+    }
+    if (c == "explode") {  // explode <x> <y> <z>: the level's own blast there
+        if (a.size() < 4) return "error explode <x> <y> <z>";
+        const float at[3] = {float(std::atof(a[1].c_str())), float(std::atof(a[2].c_str())), float(std::atof(a[3].c_str()))};
+        return Explode(*g_ctx, at) ? "boom" : "no blast in this level";
+    }
+    if (c == "onslaught") {  // onslaught spawn | kill [head|melee] | end win|fail | score (blackquest: the score's tests)
+        return onslaught::DevCommand(*g_ctx, a.size() > 1 ? a[1] : "score", a.size() > 2 ? a[2] : "");
+    }
     if (c == "mission") {
         if (a.size() != 3) return "error mission <level> <difficulty 0..3>";
         return coop::LoadMission(*g_ctx, std::atoi(a[1].c_str()), std::atoi(a[2].c_str()))
@@ -847,6 +867,62 @@ void Merge(input::Pad& pad) {
         for (int k = 0; k < 8; k++) pad.analog[k] = std::max(pad.analog[k], g_pad.analog[k]);
     }
     if (now < g_pad.sticks_until) pad.lx = g_pad.lx, pad.ly = g_pad.ly, pad.rx = g_pad.rx, pad.ry = g_pad.ry;
+}
+
+// (blackquest) FireTrigger and Explode: coop_control.h
+uint32_t TriggerById(uint64_t id) {
+    char key[20];
+    std::snprintf(key, sizeof key, "%016llX", (unsigned long long)id);
+    return FindTrigger(key);
+}
+
+bool FireTrigger(X86Context& ctx, uint64_t id) {
+    const uint32_t t = TriggerById(id), world = R32(kWorld);
+    if (!t || !world || !Player()) return false;
+    static uint32_t pos = 0, saved = 0;
+    if (!pos) pos = mem::AllocSystem(16, 16), saved = mem::AllocSystem(16, 16);
+    float at[4];
+    TriggerCentre(t, at);
+    at[1] -= G<float>(world + kWorldHeight) * 0.5f;  // (the test lifts the body by half its height)
+    at[3] = G<float>(Player() + 0xA0 + 12);
+    const uint32_t last = world + kWorldLastPos;
+    std::memcpy(HostPtr(saved), HostPtr(last), 16);
+    std::memcpy(HostPtr(pos), at, 16);
+    std::memcpy(HostPtr(last), at, 16);
+    G<uint8_t>(t + 0x11C) = 1;
+    static constexpr hle::Map kTestMap = hle::Make({hle::ecx, hle::stack, hle::stack});
+    const bool fired = hle::Call(ctx, R32(R32(t) + 0x48), kTestMap, {t, pos, Player()}) & 0xFF;
+    std::memcpy(HostPtr(last), HostPtr(saved), 16);
+    LOGR("ctl: trigger %016llX fired %d at %.1f %.1f %.1f", (unsigned long long)id, fired ? 1 : 0, double(at[0]),
+         double(at[1]), double(at[2]));
+    return fired;
+}
+
+bool Explode(X86Context& ctx, const float* at) {
+    // a template: the first explosion output (vtable 0x28EFE0) of the level's triggers
+    static uint32_t copy = 0;
+    uint32_t tmpl = 0;
+    const uint32_t mgr = R32(kLogic);
+    for (uint32_t list = 0; mgr && list < 2 && !tmpl; list++) {
+        const uint32_t n = G<uint16_t>(mgr + list * 2), triggers = R32(mgr + 0x48 + list * 4);
+        for (uint32_t i = 0; triggers && i < n && !tmpl; i++) {
+            const uint32_t t = R32(triggers + i * 4), outs = t ? R32(t + 0x10) : 0, k = t ? G<uint8_t>(t + 0x14) : 0;
+            for (uint32_t j = 0; outs && j < k; j++)
+                if (const uint32_t o = R32(outs + j * 4); o && R32(o) == 0x28EFE0) {
+                    tmpl = o;
+                    break;
+                }
+        }
+    }
+    if (!tmpl) return false;
+    if (!copy) copy = mem::AllocSystem(0x100, 16);
+    std::memcpy(HostPtr(copy), HostPtr(tmpl), 0x100);
+    std::memcpy(HostPtr(copy + 0x60), at, 12);
+    G<uint8_t>(copy + 0x1C) = 0;
+    static constexpr hle::Map kRun = hle::Make({hle::ecx, hle::stack});
+    hle::Call(ctx, 0x1E1790, kRun, {copy, 0});
+    LOGR("ctl: a blast at %.1f %.1f %.1f (from %08X's)", double(at[0]), double(at[1]), double(at[2]), tmpl);
+    return true;
 }
 
 }  // namespace coop::control

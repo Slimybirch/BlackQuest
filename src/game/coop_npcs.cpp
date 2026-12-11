@@ -15,9 +15,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <unordered_map>
 #include <vector>
 
+#include "app/app.h"
 #include "core/log.h"
 #include "game/coop.h"
 #include "game/coop_npcs.h"
@@ -224,12 +226,20 @@ bool BehaviourRoom(uint32_t ai) { return BehaviourFree(ai) > 0; }
 
 constexpr int kBodyHeadroom = 2;  // a body is made only with this many free: the level's own enemies keep theirs
 
+// why no body was made (every 10 s at most)
+void NoBody(const char* why) {
+    static uint64_t at = 0;
+    if (NowMs() - at < 10000) return;
+    at = NowMs();
+    LOGR("coop: no partner's body yet: %s", why);
+}
+
 void MakeBody(X86Context& ctx, const float feet[3]) {
     uint32_t pool = R32(kPool), ai = R32(kAi);
-    if (!pool || !ai || !R32(ai + kAiFreeControl) || BehaviourFree(ai) < kBodyHeadroom) return;
-    if (R32(pool + kAliveList + 4) == R32(pool + kAliveList + 8)) return;  // full: 0x1E6860 would cull one for it
+    if (!pool || !ai || !R32(ai + kAiFreeControl) || BehaviourFree(ai) < kBodyHeadroom) return NoBody("no ai room");
+    if (R32(pool + kAliveList + 4) == R32(pool + kAliveList + 8)) return NoBody("pool full");  // full: 0x1E6860 would cull one for it
     uint32_t resources = R32(pool + 0x8528);
-    if (!resources || !R32(resources + 0x24)) return;
+    if (!resources || !R32(resources + 0x24)) return NoBody("no resources");
     static constexpr hle::Map kFindType = hle::Make({hle::ecx, hle::stack, hle::stack});
     uint32_t type = 0;
     for (uint32_t t : kBodyTypes) {
@@ -243,9 +253,9 @@ void MakeBody(X86Context& ctx, const float feet[3]) {
             break;
         }
     }
-    if (!type) return;
+    if (!type) return NoBody("no body type in this level");
     static constexpr hle::Map kRoomMap = hle::Make({hle::edx});
-    if (!(hle::Call(ctx, kMakeRoom, kRoomMap, {pool}) & 0xFF)) return;  // a free entry of [0x2D45F4]+0x2960
+    if (!(hle::Call(ctx, kMakeRoom, kRoomMap, {pool}) & 0xFF)) return NoBody("no room");  // a free entry of [0x2D45F4]+0x2960
     if (!g_body_src) g_body_src = mem::AllocSystem(0x40, 16), g_body_sub = mem::AllocSystem(0x40, 16);
     std::memset(HostPtr(g_body_src), 0, 0x40);
     std::memset(HostPtr(g_body_sub), 0, 0x40);
@@ -263,6 +273,7 @@ void MakeBody(X86Context& ctx, const float feet[3]) {
                               CurrentBody().weapon ? uint32_t(CurrentBody().weapon >> 32) : 0x5446127Au, 0, 0, 0,
                               0xFFFFFFFF, 0});
     uint32_t ch = ctl ? R32(ctl + kControlChar) : 0;
+    if (!ch) NoBody("not made");
     if (!ch) return;
     G<float>(ch + kCharHealth) = 3.4028235e38f;  // as 0x1B29D0 leaves an ally (0x2B2A39)
     W32(ch + kCharTeam, 0);
@@ -325,6 +336,22 @@ bool HasThirdPerson(X86Context& ctx, uint64_t name) {
     uint32_t resources = R32(kResources);
     return resources && hle::Call(ctx, kFindResource, kFindMap, {resources, uint32_t(model), uint32_t(model >> 32)});
 }
+// a gun's world model (a dropped one's): the pickup manager's (*0x2D0D64) table at +0x5844 (count byte; +8 entries
+// of 0x18: +0 the gun's name, +8 its pickup model's, +0x10 the pickup type), found as 0x1E0EB0 finds it. 0 without
+// one in this level, or with dev_coop_lodgun (the old third person model)
+uint32_t WorldModel(X86Context& ctx, uint64_t name) {
+    static const bool off = std::filesystem::exists(app::ExeDir() / "dev_coop_lodgun");
+    uint32_t mgr = R32(0x2D0D64), table = mgr ? R32(mgr + 0x5844) : 0, resources = R32(kResources);
+    if (off || !table || !resources) return 0;
+    uint32_t n = G<uint8_t>(table), entries = R32(table + 8);
+    for (uint32_t i = 0; entries && i < n; i++) {
+        uint32_t e = entries + i * 0x18;
+        if ((uint64_t(R32(e)) | uint64_t(R32(e + 4)) << 32) != name) continue;
+        static constexpr hle::Map kFindMap = hle::Make({hle::stack, hle::stack, hle::stack});
+        return hle::Call(ctx, kFindResource, kFindMap, {resources, R32(e + 8), R32(e + 12)});
+    }
+    return 0;
+}
 // (user 2026-12-04: a pistol held like a pistol) an ally holds its gun as its weapon's type says, not as the model
 // shown: with a pistol in the partner's hand the body is made with that pistol (the beretta, glock, magnum; the gold
 // beretta as the plain), and made again when the partner goes between a pistol and a long gun
@@ -343,9 +370,21 @@ void ShowPartnerGun(X86Context& ctx) {
     BodyState& b = CurrentBody();
     if (name == b.gun) return;
     b.gun = name;
+    uint32_t world = WorldModel(ctx, name);
+    if (!world) world = WorldModel(ctx, Plain(name));
     name = Plain(name), lo = uint32_t(name), hi = uint32_t(name >> 32);
-    if (!HasThirdPerson(ctx, name)) {
+    if (!world && !HasThirdPerson(ctx, name)) {
         LOGR("coop: the partner's gun %08X:%08X has no third person model in this level", hi, lo);
+        return;
+    }
+    // (user 2026-12-10: the _lod model is flat) the dropped gun's model, as 0x1C5CD0 sets a found one, when the level has it
+    if (world) {
+        uint32_t look = R32(g_body + 0x258);
+        W32(look + 0x0C, world);
+        G<uint8_t>(look + 0x1A) = std::max<uint8_t>(G<uint8_t>(look + 0x1A), 1);
+        G<uint8_t>(g_body + 0x3A5) = 1;
+        G<uint8_t>(g_body + 0x3AC) = 0;
+        LOGR("coop: the partner's body holds %08X:%08X (its world model %08X)", hi, lo, world);
         return;
     }
     static constexpr hle::Map kShowMap = hle::Make({hle::ebx, hle::stack, hle::stack});
@@ -402,10 +441,12 @@ void BodyTick(X86Context& ctx) {
     if (g_body && !BodyAlive()) g_body = 0;
     if (coop::PartnerInLevel()) g_body_seen = now;  // paused in it too: its body stands where it was
     if (coop::PartnerDown()) {  // dead: no body for the enemies to shoot until it is revived
+        if (coop::CurrentPartner() == 1) NoBody("the partner down");
         if (g_body) ReleaseBody(ctx);
         return;
     }
     if (!here) {
+        if (coop::CurrentPartner() == 1) NoBody("the partner not in this level");
         if (g_body && now - g_body_seen > kBodyGoneMs) ReleaseBody(ctx);
         g_body_rate = 0;  // it stands
         return;

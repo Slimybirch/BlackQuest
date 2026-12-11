@@ -1559,6 +1559,9 @@ void PartnerTriggers(X86Context& ctx, uint32_t mgr) {
 using namespace coop::world;
 
 // A script's objective action, thiscall; one actor argument, ret 4.
+namespace game {
+void NoteInLevel();  // vr_coop.cpp
+}
 X86_EXTERN_FUNC(__imp__sub_001C2290);
 X86_FUNC(sub_001C2290) {
     if (onslaught::BlockScript() || ObjectiveAction(ctx.ecx)) {  // onslaught: the mission's objectives never come
@@ -1627,6 +1630,7 @@ X86_FUNC(sub_00205C60) {
         n.shooter = n.partner ? coop::CurrentPartner() : coop::LocalPlayer();
     }
     ragdoll::Death(ch, R32(ctx.esp + 0x10), G<float>(ctx.esp + 0x14));
+    onslaught::OnDeath(ch, R32(ctx.esp + 0x18), R32(ctx.esp));  // (its score: by whom, how)
     __imp__sub_00205C60(ctx, base);
 }
 
@@ -1684,6 +1688,7 @@ X86_FUNC(sub_001E7FF0) {
     PartnerTriggers(ctx, mgr);
     coop::npcs::LogicTick(ctx);  // where the spawners' tick would make them: the host's enemies made here
     onslaught::Tick(ctx);        // and onslaught's waves
+    game::NoteInLevel();         // vr_coop.cpp: a level played (co-op: back to the CO-OP page after it)
     ragdoll::Tick(ctx, R32(kWorld) ? G<float>(R32(kWorld) + layout::kTimerDt) : 0.0f);  // blackquest: after the characters' bones are made, before they're drawn
 }
 

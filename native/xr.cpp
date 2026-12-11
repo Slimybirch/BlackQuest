@@ -67,6 +67,9 @@ XrView g_next_views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
 // the head's height in local space, latest located, for the game thread (vr_body.cpp)
 std::atomic<float> g_head_y{0};
 std::atomic<float> g_head_yaw{0}, g_head_pitch{0};
+std::atomic<bool> g_dev_view{false};
+std::atomic<float> g_dev_yaw{0}, g_dev_pitch{0};
+XrQuaternionf g_real_q[2] = {{0, 0, 0, 1}, {0, 0, 0, 1}};  // (the dev view: the headset's own, given at the end)
 std::atomic<bool> g_head_valid{false};
 bool g_views_valid = false;
 VkFormat g_view_format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -830,6 +833,11 @@ bool HeadAngles(float& yaw, float& pitch) {
     pitch = g_head_pitch.load(std::memory_order_relaxed);
     return true;
 }
+std::atomic<bool> g_dollar{false};
+void SetDollar(bool on) { g_dollar.store(on, std::memory_order_relaxed); }
+void SetDevView(bool on, float yaw, float pitch) {
+    g_dev_yaw.store(yaw), g_dev_pitch.store(pitch), g_dev_view.store(on);
+}
 bool HeadHeight(float& y) {
     if (!Stereo() || !g_head_valid.load(std::memory_order_relaxed)) return false;
     y = g_head_y.load(std::memory_order_relaxed);
@@ -934,6 +942,12 @@ bool BeginFrame() {
         constexpr XrViewStateFlags kTracked = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT;
         if (XR_SUCCEEDED(xrLocateViews(g_session, &li, &vs, 2, &n, v)) && n == 2 &&
             (vs.viewStateFlags & kTracked) == kTracked) {
+            if (g_dev_view.load(std::memory_order_relaxed)) {
+                // (dev: a headset on a desk looks where the control says: yaw then pitch, qy * qx)
+                const float y = g_dev_yaw.load(), p = g_dev_pitch.load();
+                const float sy = std::sin(y * 0.5f), cy = std::cos(y * 0.5f), sx = std::sin(p * 0.5f), cx = std::cos(p * 0.5f);
+                for (int e = 0; e < 2; e++) g_real_q[e] = v[e].pose.orientation, v[e].pose.orientation = {cy * sx, sy * cx, -sy * sx, cy * cx};
+            }
             g_next_views[0] = v[0];
             g_next_views[1] = v[1];
             g_head_y.store(0.5f * (v[0].pose.position.y + v[1].pose.position.y), std::memory_order_relaxed);
@@ -1072,7 +1086,7 @@ void SetIcons(const float (*at)[3], const float* size) {
     }
 }
 
-void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
+void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip, bool score) {
     g_last_theater.store(theater || !Stereo(), std::memory_order_relaxed);
     struct Unlock {
         ~Unlock() {
@@ -1097,6 +1111,8 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
             // (an eye not drawn this frame, the eyes in turns: its last picture, from the views it was drawn with)
             if ((g_eyes_drawn & (1 << e)) || !g_shown_ok[e]) g_shown_views[e] = g_render_views[e], g_shown_ok[e] = true;
             pv[e].pose = g_shown_views[e].pose;
+            // (dev view: the compositor told the headset's own look, so it doesn't turn the picture back to it)
+            if (g_dev_view.load(std::memory_order_relaxed)) pv[e].pose.orientation = g_real_q[e];
             pv[e].fov = g_shown_views[e].fov;
             pv[e].subImage.swapchain = g_eye_chain[e];
             pv[e].subImage.imageRect = {{0, 0}, {int32_t(g_eye_extent.width), int32_t(g_eye_extent.height)}};
@@ -1222,7 +1238,39 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
                     q.size = {g_icon_size[i], g_icon_size[i]};
                 }
         }
-        const XrCompositionLayerBaseHeader* layers[4 + kMaxTags + kIcons] = {
+        // onslaught's score: head-locked as the hud's plane (vulkan.cpp HudMatrix: 1.5 m ahead of the eyes as drawn),
+        // at its top middle between the health and the ammunition (user 2026-12-10)
+        // and the lives under the health (the health bar's middle about 0.56 m left of the middle, its health packs'
+        // row 0.33 m up: the headset shot of the score's strip)
+        XrCompositionLayerQuad strip = wrist, lives = wrist;
+        strip.size = {}, lives.size = {};
+        if (score && !panel) {
+            constexpr float kAhead = 1.5f, kUp = 0.44f, kWidth = 0.46f, kLivesLeft = -0.58f, kLivesUp = 0.24f,
+                            kLivesWidth = 0.23f;
+            const XrPosef& a = g_shown_views[0].pose;
+            const XrPosef& b = g_shown_views[1].pose;
+            auto at = [&](float x, float y) {
+                XrVector3f o = Rotate(a.orientation, {x, y, -kAhead});
+                return XrPosef{a.orientation, {0.5f * (a.position.x + b.position.x) + o.x,
+                                               0.5f * (a.position.y + b.position.y) + o.y,
+                                               0.5f * (a.position.z + b.position.z) + o.z}};
+            };
+            strip.pose = at(0, kUp);
+            strip.subImage.imageRect = {{0, int32_t(kScoreY)}, {int32_t(kScoreW), int32_t(kScoreH)}};
+            strip.size = {kWidth, kWidth * kScoreH / kScoreW};
+            lives.pose = at(kLivesLeft, kLivesUp);
+            lives.subImage.imageRect = {{int32_t(kLivesX), int32_t(kScoreY)}, {int32_t(kLivesW), int32_t(kScoreH)}};
+            lives.size = {kLivesWidth, kLivesWidth * kScoreH / kLivesW};
+            if (g_dollar.load(std::memory_order_relaxed)) {
+                // (the banks in the game's fonts, ons_hud.cpp: the strips off, the dollar left of the cash, the hud's
+                // 285,44 in the top middle's item, grown 1.25 and pulled: as big as the grenade icon, 0.072 m)
+                strip.pose = at(0.008f, 0.42f);  // (the hud's 322,27: between the score and the cash, one row)
+                strip.subImage.imageRect = {{int32_t(kDollarX), 0}, {int32_t(kDollarPx), int32_t(kDollarPx)}};
+                strip.size = {0.05f, 0.05f};  // (the "$" a little bigger than the first strips')
+                lives.size = {};
+            }
+        }
+        const XrCompositionLayerBaseHeader* layers[6 + kMaxTags + kIcons] = {
             reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj), reinterpret_cast<XrCompositionLayerBaseHeader*>(&over)};
         XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
         ei.displayTime = g_display_time;
@@ -1242,6 +1290,10 @@ void EndFrame(bool drawn, bool theater, bool panel, bool card, bool tip) {
             layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&wrist);
         if (ei.layerCount >= 1 && !(panel && placed) && tip_size.width > 0)
             layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&hint);
+        if (in_play && strip.size.width > 0)
+            layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&strip);
+        if (in_play && lives.size.width > 0)
+            layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&lives);
         ei.layers = layers;
         FrameReport(ei.layerCount);
         XrResult r = xrEndFrame(g_session, &ei);

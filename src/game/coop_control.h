@@ -19,5 +19,11 @@ bool Override(int port, input::Pad& pad);  // the pad thread: true when the chan
 void Merge(input::Pad& pad);  // blackquest, vr_body.cpp: the channel's buttons and sticks over the controllers' (menu tests)
 void BeforeTriggers();  // game thread, before the logic tick 0x1E7FF0 tests the triggers
 void LevelReset();      // a level (re)loads: nothing of the old one is held
+// blackquest: a level trigger (by its id, hex) armed and fired as if the player stood in it: its test (vt +0x48)
+// with the place at its centre, its outputs run. True when it fired. Game thread, any time (not the channel's)
+bool FireTrigger(X86Context& ctx, uint64_t id);
+// the game's own blast at a place: one of the level's explosion outputs (vtable 0x28EFE0, 0x1E1790) copied there and
+// run. False when the level has none
+bool Explode(X86Context& ctx, const float* at);
 
 }  // namespace coop::control

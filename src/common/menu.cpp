@@ -276,7 +276,8 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes, kVrAltEyes, kVrShake, kVrRagdoll,
              // the title menu's CO-OP page (vr_coop.cpp CoopRow)
              kCoopStatus, kCoopName, kCoopKey, kCoopHost, kCoopShare, kCoopAddress, kCoopPaste, kCoopConnect,
-             kCoopFind, kCoopPort, kCoopMission, kCoopStart, kCoopMode, kModeStandard, kModeOnslaught };
+             kCoopFind, kCoopPort, kCoopMission, kCoopStart, kCoopMode, kModeStandard, kModeOnslaught,
+             kOnsEasy, kOnsNormal, kOnsHard, kOnsBlackOps };
 
 using rows::Kind;
 using rows::Row;
@@ -405,6 +406,13 @@ constexpr Row kCoopRows[] = {
 constexpr Row kModeRows[] = {
     {Kind::Value, kModeStandard, "STANDARD MISSION"},
     {Kind::Value, kModeOnslaught, "ONSLAUGHT (WIP)"},  // (user 2026-12-09: not working yet, said so)
+};
+// ONSLAUGHT's own difficulty page (user 2026-12-10): each difficulty with its waves, locked till the one before is won
+constexpr Row kOnsRows[] = {
+    {Kind::Value, kOnsEasy, "EASY"},
+    {Kind::Value, kOnsNormal, "NORMAL"},
+    {Kind::Value, kOnsHard, "HARD"},
+    {Kind::Value, kOnsBlackOps, "BLACK OPS"},
 };
 // the title menu's CHEATS page: what can be set before a mission starts (user 2026-12-09)
 constexpr Row kTitleCheatRows[] = {
@@ -914,7 +922,7 @@ bool g_row_confirm = false;  // rows::SetConfirm
 // steps the value first when step is not zero
 std::string RowText(int id, int step, Settings& s = Get()) {
     char text[64] = "";
-    if (id >= kCoopStatus && id <= kModeOnslaught) {
+    if (id >= kCoopStatus && id <= kOnsBlackOps) {
         ::game::CoopRow(id - kCoopStatus, step, std::exchange(g_row_confirm, false), text);
         return text;
     }
@@ -944,7 +952,7 @@ constexpr int kKeyboardPage = 3;
 constexpr int kCheatsPage = 4;
 constexpr int kCreditsPage = 5;
 constexpr int kVrPage = 6, kControlsPage = 7, kVrGraphicsPage = 8;  // the headset's (options_menu.cpp)
-constexpr int kCoopPage = 9, kTitleCheatsPage = 10, kModePage = 11;                  // the title menu's CO-OP and CHEATS
+constexpr int kCoopPage = 9, kTitleCheatsPage = 10, kModePage = 11, kOnsPage = 12;                  // the title menu's CO-OP and CHEATS
 
 void RestoreDefaults(int page) {
     game::Options& o = game::Opt();
@@ -1460,6 +1468,10 @@ const rows::Row* rows::Page(int page, size_t* count) {
     if (page == kModePage) {
         *count = std::size(kModeRows);
         return kModeRows;
+    }
+    if (page == kOnsPage) {
+        *count = std::size(kOnsRows);
+        return kOnsRows;
     }
     if (page == kTitleCheatsPage) {
         *count = std::size(kTitleCheatRows);

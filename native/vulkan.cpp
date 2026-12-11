@@ -86,6 +86,7 @@ uint64_t VrStockKey(uint32_t address);  // vr_gun.cpp: a stock bake's key, the t
 void VrStockBakeStart(uint64_t key, std::vector<uint8_t> tex, uint32_t pitch, uint32_t tw, uint32_t th);
 int VrStockBakeTake(uint64_t key, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h);
 void VrHudWanted(bool& card, bool& tip);
+bool OnslaughtScoreWanted();  // onslaught.cpp: its score strip at the hud's top
 bool VrIconsWanted();  // vr_icons.cpp: the body's icons this frame (placed for xr's EndFrame)
 void VrSetIconTexture(int i, uint64_t texture);  // vr_icons.cpp
 bool VrTagsWanted();  // vr_tags.cpp: the partners' name tags this frame (placed for xr's EndFrame)  // vr_totest.cpp: the checklist's card, the off hand's hint, this frame
@@ -1159,7 +1160,8 @@ struct VrShaderHooks : gpu::ShaderHooks {
                "}\n"
                "if (ext.z > 0) {\n"
                "    float l = dot(outc.rgb, float3(0.299, 0.587, 0.114));\n"
-               "    outc.rgb = lerp(outc.rgb, l * float3(0.62, 0.74, 1.0), ext.w) * ext.z;\n"
+               // (user 2026-12-10: mission 2's blue moonlight; was a blue grey, 0.62 0.74 1)
+               "    outc.rgb = lerp(outc.rgb, l * float3(0.42, 0.62, 1.15), ext.w) * ext.z;\n"
                "}\n"
                "outc.rgb = saturate(outc.rgb);\n";
     }
@@ -5371,16 +5373,17 @@ void VulkanBackend::Present(const Surface& front) {
         }
         // the test checklist's card (the screen's swapchain in play, its corner on a quad at the left wrist)
         bool want_card = false, want_tip = false;
-        bool want_tags = false, want_icons = false;
+        bool want_tags = false, want_icons = false, want_score = false;
         if (!theater && begun && !app::MenuOpen()) {
             ::game::VrHudWanted(want_card, want_tip);
+            want_score = xr::Stereo() && ::game::OnslaughtScoreWanted();
             want_tags = ::game::VrTagsWanted();
             want_icons = ::game::VrIconsWanted();
         } else {
             xr::SetTags(nullptr, nullptr, 0);
             xr::SetIcons(nullptr, nullptr);
         }
-        bool card = (want_card || want_tip || want_tags || want_icons) && xr::AcquireScreen(xr::kTheater, cidx);
+        bool card = (want_card || want_tip || want_tags || want_icons || want_score) && xr::AcquireScreen(xr::kTheater, cidx);
         if (!card) xr::SetTags(nullptr, nullptr, 0), xr::SetIcons(nullptr, nullptr);  // nothing drawn to show
         if (card) {
             panel_ = true;
@@ -5395,7 +5398,7 @@ void VulkanBackend::Present(const Surface& front) {
         for (int e = 0; e < 2 && !theater; e++)
             if (got[e]) xr::ReleaseScreen(e);
         xr::EndFrame(alt_frame_ && !theater ? (got[0] || got[1]) : got[0] && got[1], theater, panel, card && want_card,
-                     card && want_tip);
+                     card && want_tip, card && want_score);
         // the next frame's eye, in turns
         if (alt_frame_) stereo::g_alt_eye.store(1 - eye_, std::memory_order_relaxed);
         if (presents_ % 360 == 0) {

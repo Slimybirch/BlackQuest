@@ -22,6 +22,10 @@ and the work goes into **Plan**. It comes after co-op (Phase 9) is solid.
   front end: after picking a map, STANDARD MISSION or ONSLAUGHT; in co-op the mission reads "Veblensk City Street
   (Onslaught)" (TODO.md Phase 7, the front end plan).
 
+- (2026-12-10) Smarter enemies than the campaign's: they search for the player (where last seen, not straight at
+  them), find cover and use it (crouch behind it, lean out to shoot, move cover to cover), and play differently from
+  the campaign.
+
 ## Design (to agree)
 
 - **Levels**: each campaign level as an arena. Its scripted content off: cinematics, trigger volumes (the type 11
@@ -100,3 +104,6 @@ and the work goes into **Plan**. It comes after co-op (Phase 9) is solid.
 - [ ] The front end's choice and co-op's label; the joining copy told; the waves shared in co-op.
 - [ ] Other missions' enemy classes loaded into level 0 (research above).
 - [ ] More maps; the waves' pickups.
+- [ ] (2026-12-10) Onslaught's own AI (onslaught.cpp Think, behind dev_onslaught_ai): roles, search, cover, flank,
+  rush are written and enemies now move where it sends them (NOTES, 2026-12-10 "Moving an enemy, solved"); next:
+  tune it in play (on by default since 2026-12-10).

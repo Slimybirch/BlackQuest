@@ -138,6 +138,7 @@ const app::GameInfo app::kGame = {
                 {"coop", nullptr, &game::Opt().coop},
                 {"coop_port", nullptr, &game::Opt().coop_port},
                 {"coop_max_players", nullptr, &game::Opt().coop_max_players},
+                {"onslaught_won", nullptr, &game::Opt().onslaught_won},
                 {"vr_vignette", nullptr, &game::Opt().vr_vignette},
                 {"vr_seated", &game::Opt().vr_seated, nullptr},
                 {"vr_refresh", nullptr, &game::Opt().vr_refresh},

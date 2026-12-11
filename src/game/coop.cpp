@@ -32,6 +32,7 @@
 #include "game/coop_shots.h"
 #include "game/coop_world.h"
 #include "game/layout.h"
+#include "game/onslaught.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
 
@@ -80,7 +81,7 @@ constexpr float kSmoothMs = 80;
 constexpr float kSnap = 5;  // world units: farther in a step is a jump, not a move
 
 constexpr uint32_t kMagic = 0x4F434B42;  // "BKCO"
-constexpr uint16_t kProtocol = 18;
+constexpr uint16_t kProtocol = 19;  // (19: onslaught's score in the state)
 enum Type : uint8_t { kHello = 1, kWelcome, kState, kBye, kShots, kWorldEvents, kNpcSnap, kDiscover, kOffer, kMissionSync, kRoster, kFull,
                     kVrAim, kVrBody };  // kVrAim, kVrBody: blackquest
 
@@ -121,6 +122,9 @@ struct State {
     uint8_t mission_ready, difficulty, stage, joining;
     uint8_t down;  // its player is dead, waiting for the team's checkpoint (coop_life)
     uint8_t weapon_variant, unlimited_ammo;
+    // onslaught (user 2026-12-10): the mode, the host's wave, its enemies left and game over; each copy's lives out
+    uint8_t onslaught, ons_wave, ons_left, ons_over, ons_out;
+    uint32_t ons_score, ons_kills;  // the host's team score and kills (user 2026-12-10)
     uint32_t mission_token;
     uint16_t mission_ack;
     float view[4][3];  // right, up, forward, eye
@@ -410,6 +414,17 @@ void Sample(State& s, uint64_t now) {
     s.joining = g_joining ? (g_follow.synchronizing ? 2 : 1) : 0;
     s.mission_token = g_mission_in.token;
     s.mission_ack = g_mission_in.ack;
+    {
+        int wave, left, lives;
+        bool over;
+        onslaught::Status(wave, left, lives, over);
+        s.onslaught = onslaught::Requested() ? 1 : 0;
+        s.ons_wave = uint8_t(std::clamp(wave, 0, 255)), s.ons_left = uint8_t(std::clamp(left, 0, 255));
+        s.ons_over = over ? 1 : 0, s.ons_out = onslaught::Active() && lives == 0 ? 1 : 0;
+        int score = 0, kills = 0;
+        onslaught::Status2(score, kills);
+        s.ons_score = uint32_t(std::max(0, score)), s.ons_kills = uint32_t(std::max(0, kills));
+    }
     s.in_level = s.mission_ready && Live();
     if (world) {
         s.unit = uint8_t(R32(world + kWorldUnit));
@@ -788,6 +803,7 @@ void Echo(uint64_t now) {
     while (g_echo.size() > 1 && now - g_echo[1].at >= kEchoMs) g_echo.pop_front();
     if (now - g_echo.front().at >= kEchoMs) {
         g_remote = g_echo.front().state;
+        g_remote_body = g_local_body, g_remote_vr = g_local_vr;  // its gun and hands as they are now
         if (g_remote.in_level) g_remote_play = g_remote;
         g_last_rx = now;
         CurrentParticipant().state_at = now;
@@ -982,7 +998,8 @@ void PartnerMotion(float direction[3], float& speed) {
 
 bool PartnerFeet(float out[3]) {
     uint32_t world = R32(kWorld);
-    if (!g_net || !world || !Live() || !g_remote.in_level || g_remote.joining || NowMs() - g_last_rx > kTimeoutMs) return false;
+    // (the echo too: its body stands for a partner's, seen alone)
+    if (!(g_net || g_cfg.echo) || !world || !Live() || !g_remote.in_level || g_remote.joining || NowMs() - g_last_rx > kTimeoutMs) return false;
     if (g_remote.level != G<int8_t>(world + kWorldLevel)) return false;
     std::memcpy(out, g_remote.feet, 12);
     return true;
@@ -990,7 +1007,7 @@ bool PartnerFeet(float out[3]) {
 bool PartnerInLevel() {
     uint32_t world = R32(kWorld);
     uint64_t now = NowMs();
-    return g_net && world && !g_remote.joining && now - g_last_rx <= kTimeoutMs && g_remote.load_level == G<int8_t>(world + kWorldLevel) &&
+    return (g_net || g_cfg.echo) && world && !g_remote.joining && now - g_last_rx <= kTimeoutMs && g_remote.load_level == G<int8_t>(world + kWorldLevel) &&
            (g_remote.in_level || g_remote.in_mission);
 }
 bool PartnerPaused() { return PartnerInLevel() && !g_remote.in_level; }
@@ -1013,6 +1030,31 @@ bool Networked() { return g_net; }
 // (only while a host is heard: a join that never connected left it on, and every objective pickup was swallowed
 // waiting for a host's baseline, user 2026-11-28)
 bool JoiningMission() { return g_joining && HostHeard(); }
+
+// onslaught in co-op: the host's waves, as this joining copy shows them
+bool OnslaughtHost(int& wave, int& left, bool& over) {
+    if (!g_net || g_cfg.role != Role::Join || !HostHeard()) return false;
+    const State& h = g_players[0].remote;
+    if (!h.onslaught) return false;
+    wave = h.ons_wave, left = h.ons_left, over = h.ons_over != 0;
+    return true;
+}
+bool OnslaughtHostScore(int& score, int& kills) {
+    if (!g_net || g_cfg.role != Role::Join || !HostHeard()) return false;
+    const State& h = g_players[0].remote;
+    if (!h.onslaught) return false;
+    score = int(std::min<uint32_t>(h.ons_score, 99999999)), kills = int(std::min<uint32_t>(h.ons_kills, 99999));
+    return true;
+}
+// every partner heard in onslaught is out of lives (one not in it, or not heard, keeps nothing going)
+bool OnslaughtPartnersOut() {
+    if (!g_net) return true;
+    const uint64_t now = NowMs();
+    for (const Participant& p : g_players)
+        if (p.have && now - p.last_rx <= kTimeoutMs && p.remote.onslaught && p.remote.mission_ready && !p.remote.ons_out)
+            return false;
+    return true;
+}
 
 bool LoadMission(X86Context& ctx, int level, int difficulty, int stage) {
     uint32_t game = R32(kGame);
@@ -1073,7 +1115,8 @@ void MissionTick(X86Context& ctx) {
     bool ready = MissionReady();
     bool matches = ready && G<int8_t>(world + kWorldLevel) == g_remote.level &&
                    R32(game + 0x2014C) == g_remote.difficulty && G<uint8_t>(world + 0x5AED) == g_remote.stage &&
-                   G<uint8_t>(world + 0x5CB0) == g_remote.weapon_variant && G<uint8_t>(world + 0x5CB1) == g_remote.unlimited_ammo;
+                   G<uint8_t>(world + 0x5CB0) == g_remote.weapon_variant && G<uint8_t>(world + 0x5CB1) == g_remote.unlimited_ammo &&
+                   onslaught::Requested() == (g_remote.onslaught != 0);
     if (g_follow.attached_load == g_remote.load && matches && !g_joining) return;
     // A result page belongs to this attempt until the host starts another one.
     if (g_follow.attached_load == g_remote.load && !g_joining && !ready &&
@@ -1104,6 +1147,8 @@ void MissionTick(X86Context& ctx) {
         if (g_follow.attached_load >= 0 && world::Load() != g_follow.local_load && matches) {
             g_follow.loading = true;
         } else {
+            // (the host's mode too: onslaught's night, captions, lives and no script here as well)
+            if (onslaught::Requested() != (g_remote.onslaught != 0)) onslaught::SetRequested(g_remote.onslaught != 0);
             if (!LoadMission(ctx, g_remote.level, g_remote.difficulty, g_remote.stage)) return;
             LOGR("coop: loading the host's mission %d (this copy's load %u)", int(g_remote.level), world::Load());
             g_follow.loading = true;
@@ -1346,6 +1391,7 @@ void Init() {
     }
     shots::SetMode(false, g_cfg.echo);
     world::SetMode(false, 0);
+    if (g_cfg.echo) npcs::SetMode(false, false, true), LOGR("coop: the echo's body on");  // the partner's body seen alone
     // --coop-world 5: no level flow; 4: no partner's body; 3: no host enemies; 2: deaths and triggers; 1: deaths
     // only; 0: no world sync
     if (net::Arg("--coop-world", v) && !v.empty()) g_world_stage = std::atoi(v.c_str());

@@ -4136,3 +4136,218 @@ waves, then ENDLESS.md's lives and readout. Built, not run (no headset in this s
   the tray at the grab, under the trigger guard from the move till the handle). Now g_m249_wait (vr_reload.cpp: box in,
   belt laid, cover open or clip 0 with rounds pending) keeps them on the disc's last pose (identity from the box: the
   tray) till fed; logged once a second with where the game had them ("belt laid, not fed").
+- 2026-12-10 (user) The pause menu's plane halved: xr.h kMenuHalfWidth 0.8 (1.6 m wide at 2.6 m); the panel beside
+  it unchanged (kPanelMenu*). Co-op Onslaught: the State packet carries onslaught, ons_wave, ons_left, ons_over and
+  ons_out (coop.cpp Sample, from onslaught::Status). A joining copy takes the host's mode before it follows a load
+  (onslaught::SetRequested in MissionTick; a mode that differs counts as a mismatch, so it loads again), shows the
+  host's wave and enemies left (coop::OnslaughtHost), and ends when the host says so. Game over is when this copy is
+  down with no lives and every partner heard in Onslaught is out too (coop::OnslaughtPartnersOut); out of lives with a
+  partner still up, this copy stays down (co-op's hold) and gets "OUT OF LIVES: YOUR PARTNER FIGHTS ON". Built, not run.
+- 2026-12-10 (user) **Enemy AI research** (dev_aiwatch, mission 1 run from the PC: dev_control's `mission 0 1`,
+  teleports into the street; hits taken, health refilled under 300). Black's AI is built on Kynogon's Kynapse (xbe
+  strings: CHideAgent ResearchType CLOSE_TO_ME / FAR_FROM_ENEMY, CFleeAgent, CGotoAgent, CShooterAgent, CPathFinder
+  A*, CConstraintStealthPath, a sound manager with combat/danger/player slots; hide agent 0x49BD0, flee 0x4B360,
+  shooter 0x48A70), but the game's brain never called those agents in the run (hooked: 0 calls). Its own brain: the
+  stack's ids at brain +0 (bottom first, up to 8), count +0x4C0, per-entry records +0x20 + n*0x94, each id's action
+  object at +0x718 + id*4 (tables 0x28BC90..0x28D84C; slot +0x0C enter, +0x10 leave, +0x14 tick, 0x14230 an empty
+  tick); a push of an id already on the stack does nothing. Seen (enemies, ~3 min under fire): 34 the root; 22 not
+  engaged with 23 -> 12 (walks a route, 1.9 m/s); 30 scripted stand, 27; combat 35 or 36 -> 37, under it 15 (fires
+  standing), 20 (fires walking 0.6 m/s), 3 (crouches still), 10 (runs 1.2 m/s), 19; 59 -> 60..65 hit reactions;
+  allies 70/71 -> 73. Action 10's enter (0x19DC80): with a target (controller +0x110) it moves to the target's place
+  (+0x130) through 0x18D4B0 (ecx the mover, controller +0x820; eax &place; 2 stack args, 0 0; ret 8); action 3's
+  enter stops the mover (0x1871A0, esi the mover) and sets [ctl+0x6A4]+0x40. The dispatcher pushing most ids is at
+  0x1924CF. +0x398 and the action's +0x60 read 0 throughout (not the alert).
+- **Onslaught's own AI** (onslaught.cpp Think, built on the above): each enemy a role (cover, flank, cover, rush in
+  turn); every ~0.8 s it looks (a clear line within 60 m) and hears (the player firing within 35 m), the team keeps
+  where the player was last known. Not seen 3 s: goes to the last known place, then searches points 4-12 m round it
+  (nothing known: round the player's part of the map). Seen: cover (16 ways x 3-9 m, a floor, 8-35 m off the player,
+  hidden at 0.8 m, best when seen at 1.65 m: half cover; a new spot when hit, exposed or after 15 s; crouches there
+  every 4 s, action 3), flank (12 m at the player's side, a way round, with a line to the player), rush (to 8 m). The
+  player reloading (weapon state 4/5/6/8) or under 35% health: the rushers and any within 15 m close to 3 m. Stuck 6 s:
+  chosen again. The level's allies (team of the player, not co-op bodies) released over the first 20 s
+  (dev_onslaught_allies keeps them); dev_onslaught_noai: the game's AI alone. Log lines "onslaught ai:".
+- Onslaught AI headset runs (2026-12-10, dev_onslaught + dev_aiwatch, three runs): the allies were taken out at the
+  start (both logged). A bare 0x18D4B0 moved nobody: the game sets the mover's goal itself every turn. Writing the goal
+  to controller +0x130 and pushing action 10 moved some a few metres to a cover spot ("arrived"), but while 10 sits on
+  top the game's fight never runs (5-6 m from the player, never fired; the player's autofire killed one). Popping it
+  when the game's perception has a target (+0x280 != -1) left the game dropping 10 at once, every order re-pushed each
+  0.8 s and nobody moving. **Open**: how the game holds a move for an enemy under its fight (action 20 fires walking,
+  10 runs: what keeps their mover going, and where 37 picks them: its tick 0x19BC20, resume 0x19BBC0), and why
+  Onslaught's enemies stay in 22 (not engaged) at 25-35 m: perception's target slots are controller +0x160.. (4 x
+  0x60, set up in 0x1D21F0), +0x280 the chosen one (2 seen), rewritten every frame (a poke went back to -1 at once).
+  Think is off unless dev_onslaught_ai; DropAllies on.
+- 2026-12-10 (user: dev work on the ragdoll test build, com.slimybirch.blackquest.ragdoll, its markers left in place:
+  dev_onslaught_ai dev_aiwatch dev_control dev_autostart dev_fakehands dev_autofire; its mission 1 is always
+  Onslaught; build with -Pragdoll, out/ragdoll/BlackQuest-Ragdoll.apk). **Moving an enemy, solved**:
+  - The brain's tick (0x187370) runs the top action's +0x08 then 0x187290 (pops a top whose record's done byte,
+    record +8, is set; then the new top's +0x14 resume with the popped id). 0x192490 (an action switching its child)
+    cuts the stack above itself (0x187480: leave, +0x10, of each) and pushes its pick: that cut our runs.
+  - Action 10's update (0x1A5FD0) finishes it on the mover's idle states: not usable for our own goals. Action 0 is
+    inert (enter, update, resume all return). A run is now: push 0, its record's span and deadline set (+0, +4 =
+    world +0x20 + 3.5 s), the gait set as 10's enter does (0x19DC20, ecx 10's action object), then 0x18D4B0 on the
+    mover with our goal; while it runs (3.5 s a leg) 0x187480 and the game's pushes on that brain are skipped
+    (onslaught::Held), popped by its done byte on arrival, when the game's perception has a target and it was a
+    search, or after 4 s engaged.
+  - The mover's state (controller +0x850 = mover +0x30): 2 refused (0x18CDF0: one of the AI's 4 watched entities, the
+    player within 3 m of the goal (2 m others) and nearer it than the mover's owner), 3 can't move now (mover +0x35
+    clear and the character's +0xD70 bit 4: firing), 8 there, 0/1/4/7 under way. Goals kept 5 m off the player; a
+    refused one (2/3) rests that enemy 3 s.
+  - Seen (headset, the player in the street at -14 -3.6 44): searches from 33 m to 9 m and arrivals, cover spots 7-9 m
+    off taken, a flank leg round the player, and the enemies firing (1200 to 732 in 30 s). From the mission's start
+    (3 m above the street, indoors) no enemy's perception ever had the player (+0x280 -1 at 8.8 m).
+- 2026-12-10 (user) Onslaught's enemies never appear where a player can see them, 360 degrees round: SeenByAny (every
+  player's eyes, this copy's and each co-op partner's from coop::PartnerFeet; a clear line to the head, chest or knees
+  within 150 m, or within 12 m of a player). PickSpawner skips a spawner whose place is unknown or seen (it used to
+  want the ones in sight, x25); a character that came out in sight anyway is released the same tick; BringIn moves
+  one only while nobody sees it, to an unseen floor 30/25/20/16 m off along its side (it put them in the player's
+  sight 18-10 m ahead); a far one is let go only unseen. Ragdoll build run: three spawned 20-25 m off, all unseen.
+- 2026-12-10 (user) Onslaught's own AI (Think) on by default; dev_onslaught_noai turns it off.
+
+## 2026-12-10: the partner's gun, its world model (user: the held _lod model is flat)
+
+- A dropped gun's model: the pickup manager (*0x2D0D64) +0x5844 is a table (count byte; +8 entries of 0x18: +0 the
+  gun's name, +8 its pickup model's name, +0x10 the pickup type, 0xFF for extras), found by 0x1E0EB0 with 0x1F83E0
+  (cached at manager+0x5800 + index*4). Read off mission 1 with peek: 33 entries, e.g. bg1_asr 5446127A:D7970000 ->
+  5446127A:DDA28B40 type 4. coop_npcs.cpp WorldModel finds the partner's gun there (its own name, then the plain one
+  for a gold gun) and sets it on the body as 0x1C5CD0 does a found model ([char+0x258]+0xC, +0x1A at least 1,
+  char+0x3A5 = 1, +0x3AC = 0); without one it falls back to the _lod. dev_coop_lodgun keeps the old model.
+  Tested solo with dev_coop_args "--coop-echo" (this copy's player of 3 s ago is the partner's body).
+- The echo (dev_coop_args "--coop-echo") now stands in a partner's body too (npcs bodies on, PartnerFeet and
+  PartnerInLevel take the echo, its gun and hands this copy's own): seen in the ragdoll build, "the partner's body holds
+  544614B7:182C0000 (its world model 83FA5A00)" for the pistol. MakeBody and BodyTick log why no body was made
+  ("no partner's body yet: ...", every 10 s at most). How the world model sits in the hand: not seen yet.
+- The ragdoll APK is app/build/outputs/apk/release/app-release.apk, copied by hand to out/ragdoll (out/pc for the game):
+  a build alone doesn't refresh them.
+
+## 2026-12-10: two Onslaught crashes (ragdoll build), from the allies taken out
+
+- Crash 1 (0x18D7F0 +120 from a spawn's 0x1AF880 -> 0x1D21F0 -> 0x19FBC0 -> 0x194E40): a brain's top without an action
+  object. Crash 2 (0x189560 +104, [0+0x280], from an ally's think 0x1E5F70 -> 0x193CF0): the player's squad, AI
+  manager (*0x2D1988) +0x22900 (another at +0x22BE0), members at +0x70 (slot 3) and +0x74..+0x7C (0-2), each one's
+  controller [char+0x324] read (an empty slot skipped). DropAllies released the level's two allies (0x1DA1A0) but left
+  them in the squad; the next character made in their place (an enemy, or the partner's body) had the squad read
+  through a dead member. Now: their squad slots emptied before the release; with the slots empty the spawner tick
+  (0x1B3070's 0x1B31A9) made them again within 2 s, so 0x1B2BC0 (make by a descriptor: stack ?, descriptor ([+0] the
+  kind, 0-2 squad mates by 0x1B29D0), 3 more; ret 0x14) makes no squad mate in Onslaught (dev_onslaught_allies keeps
+  them; the partner's body comes from 0x1AF880 itself). Logged "a squad mate (kind N) not made (from 1B31A9)".
+- Our run (action 0) also held off a dying enemy's own pushes and cuts: the hold (g_hold) now keeps the character and
+  its name, ends the moment it isn't that living one (health 0 included), and marks our run done in its stack
+  (DropRun); dead and let-go foes drop theirs.
+- Ragdoll runs after: 160+ s each, no crash, no level allies, the partner's body (echo) made and holding its gun.
+
+## 2026-12-10: Onslaught's score, shop and end page (user: score kills, price the shop, kills and score at the end)
+- Score (onslaught.cpp): a kill its kind's points (rifleman 100, shotgunner 150, sniper 200, machine gunner 250,
+  rocketeer 300), a head shot's x2, a melee kill's x2.5; a wave cleared 50 x the wave. Earned points are also cash;
+  the shop spends cash, never the score. 10 waves (kWaves) is a win. In co-op the host's score and kills go in the
+  state (ons_score, ons_kills; protocol 19) and the joining copy shows them.
+- How a kill was made: the death 0x205C60 (coop_world.cpp's override) passes onslaught::OnDeath the victim, the
+  instigator ([esp+0x18]) and its return address: 0x1DFBF5 is the melee hit's call (0x1DFBF0, in 0x1DFA90), 0x1E79AF
+  TakeDamage's (0x1E79AA). A head shot: the kill's score 0x1FF640 (esi the player's stats [0x2D12CC], plain ret) runs
+  just before TakeDamage's death (0x1E796F, then 0x1E79AA) with [stats+4] the kill's flags; 0x20 is set at 0x1E78F9
+  when 0x1E6EF0 (the hit part's one-hit kill: the part's +0x0A, 0 no helmet, else hits counted at char+0x380) said
+  so for an attacker of type 2. Flags 4 and 8 are the blast's (0x1DF98D/0x1DF99E). 0x1FF640 has the kill counter at
+  [[stats]+0x1C] (u16, flags 0) and multi kills (+0x0E, 0x800/0x400/0x1000).
+- The ends: the level's complete (vf6 0x1F45B0) has no results page: "Mission Complete" a moment, mission 2
+  unlocked in the save (it did on the ragdoll build's save, the first try), then the mission select. The mission
+  failed page (vf5 0x1F45C0, ecx game+0x20F78) is used: its title "mission failed" (0xAC132742) becomes
+  "kills n   score n", its greyed "continue mission" (0x89BE6887) how it ended; restart mission (0xA07438E8) and
+  quit (0x4A8272D7) stay. Its other words: not available 0xEC31FAA6, select 0x12309FEF, confirm 0xE0CA7C5F. Unused
+  ids found on the way: enemies killed 0xD11F5A72, mission time 0xD1E29B3A, mission status 0xA16EE1FE, results
+  0xDD472B82, Mission Complete 0xB15A9357.
+- Every Onslaught death is held now (HoldDeath); the last life's goes to the end page 5 s after the game over hint.
+- The hud's strip: imgui in the card's pass at (0, xr::kScoreY 870), 640x120; xr.cpp shows it as a quad 1.5 m ahead
+  of the eyes as drawn, 0.44 m up, 0.46 m wide (between the health and the ammo in the headset shot).
+- The shop: three guns, a health pack (300, +1 to 3), 2 grenades (250, to 9), DONE; guns GK1 400, MGN 700, SM3
+  800, MP1/RM1 1000, P90 1200, M16 1400, GRL 2000. dev_onslaught_prize_<n> buys n 3 s in and closes 3 s later.
+- Tests: dev_onslaught_manual (no spawns but the control's); control "onslaught spawn | kill [head|melee] |
+  end win|fail | score". Run on the ragdoll build: spawn, kill = 100; spawn, kill head = 300; (earlier run, melee
+  +250 = 550); three "die": lives 2, 1, game over, end page "KILLS 2  SCORE 300" (screenshot). The head and melee
+  kills there were the dev kill's labels, not real ones; the shop's card wasn't seen (dev_fakehands hides it).
+
+## 2026-12-10: Onslaught's difficulties, lives on the hud, more in the shop, co-op back to CO-OP
+- Waves to win by the game's difficulty (game+0x2014C at Start): easy 9, normal 15, hard 21, black ops 0 (until
+  death). A win sets its bit in Opt().onslaught_won (black.toml's onslaught_won, saved then); a difficulty is open
+  when the one before is won. (The earlier fixed 10 waves is gone.)
+- The page: MISSION MODE's ONSLAUGHT now opens ONSLAUGHT DIFFICULTY (menu.cpp page 12, options_menu mode 10, rows
+  kOnsEasy..kOnsBlackOps = vr_coop.cpp CoopRow 15-18), the options page loaded again as it (g_ask 4: OpenTitlePage
+  then mstrPageBack OptionsMenuXbox and a back). A pick (g_ask 5) starts the mission select's level (game+0x2020C)
+  at that difficulty through coop::LoadMission. Locked rows say "LOCKED: WIN <the one before> FIRST". The co-op
+  page's START MISSION shows the waves too in ONSLAUGHT mode and refuses a locked one. Driven on the ragdoll build
+  with the control's pad (dev_autostart moved aside, then back): the page as built, NORMAL picked, "difficulty 1,
+  15 waves to win".
+- Lives: a second strip in the card's swapchain (xr::kLivesX 660, 320 wide, at kScoreY), shown 0.58 m left of
+  the middle and 0.24 m up at 1.5 m, 0.23 m wide: under the health packs' row in the headset shot.
+- The shop: 8 buttons (4 guns, health pack, grenades, EXTRA LIFE 5000 up to 9, DONE at 7); SHG 1100, SNR 2500,
+  RPG 3000 added to the guns.
+- Co-op: vr_coop.cpp g_from_level (set each level logic tick, coop_world.cpp 0x1E7FF0 after onslaught::Tick);
+  in the front end with coop::Networked(), the title menu or the mission select opens the CO-OP page instead, once.
+  Not run (needs two players). Each player still picks Quit on its own Onslaught end page (the failed page's Quit
+  isn't synced; 0x124250/0x124330 beside continue 0x1240D0 and restart 0x124190 not looked at).
+- Build note: with MSYS_NO_PATHCONV=1 exported in the same shell, `cmd //c` gets no /c and the build silently
+  doesn't run (the log only cmd's banner): run gradle in a shell without it.
+
+## 2026-12-10: Onslaught: tip off, more aggressive, no spawning past walls, blue night; the museum door (not found)
+- The left hand's onslaught tip off (dev_onslaught_tip brings it back).
+- Aggression: roles rush, flank, cover, rush (was cover, flank, cover, rush); search after 1.5 s unseen (3); a weak
+  player rushed by anyone seeing it within 25 m (15); rush to 6 m when over 8 m, every 2 s (8 m when over 10, 3 s);
+  flank re-picked at 6 s (9), cover at 8 s (15); cover spots scored nearer the player (+0.25 a metre), and with none
+  it closes to 12 m from over 18 (18 from 25).
+- Through walls: BringIn's teleport (0x1CCCA0) put an unseen enemy on the line to the player, 30-16 m off, which
+  could be inside a building or past a wall. Now only onto a spot an enemy came out of a spawner before
+  (g_spawner_at), 14-35 m from the player, nearer than it was, unseen; none: not moved.
+- Night: 0.5 light (0.34), tint 0.8 (0.55) toward l x (0.42, 0.62, 1.15) (was 0.62 0.74 1): mission 2's blue. No
+  moon drawn yet: the post pass has no depth, the sky's draws could add one in the pixel hook (i.pos is there, ext
+  has x/y free outside the hud) but its place on the sky is the open question.
+- Dev, the control: "view <yaw> <pitch> | off" (xr.cpp SetDevView: the views' orientation replaced as located, the
+  projection layer told the headset's own so the compositor doesn't turn it back: the first try without that showed
+  black), "fire <trigger id>" (coop::control::FireTrigger: armed, its test vt+0x48 run with the place at its centre),
+  "explode x y z" (Explode: the level's first explosion output, vtable 0x28EFE0, copied there and run, 0x1E1790).
+- The museum door (the user's screenshot 2026-12-10 20:31, main build): not found. Output types by vtable (vt+8 their
+  run): 0x28EFE0 an explosion at +0x60 (0x1E1790 -> 0x1E0970), 0x28EF14 a once-relay (0x1B4910), 0x28EF88 a
+  trigger in a list toggles armed (0x1B3FD0), 0x28EB2C the objective action (0x1C2290), 0x28EEF0 0x1890E0 (AI),
+  0x28F0B8 0x1C1FF0, 0x28F110 0x1B9800, 0x28EF34 0x1B4990, 0x28F0CC 0x1B7BF0, 0x28EB98 0x1BA090, 0x28EAE8 0x1C1CF0.
+  The first unit's triggers blow only: D728 (-79.7 -2.3 23.2, a doorway plane, armed later) three blasts 6 m up in
+  the museum (-86.7 6.3 17.4, -88.0 6.3 12.9, -91.0 6.3 16.2); CBE7 (-38.5 -2.6 66.5) one at -72.7 -2.6 63.0.
+  Fired D728 (pokef its armed byte, "stand"): disarmed itself, the doors' props (90CD810C664E2800/664D2E00, hp 10,
+  -79.6/-80.3 -2.1 22.9/23.7) untouched; a rocket there left them too. The museum's inside is at about -88 -2.6 18
+  (a checkered floor). Its door may be the static world and the opening the next unit's. The player's place is now
+  logged every 5 s ("onslaught: the player at"): a screenshot's time gives where the user stood.
+
+## 2026-12-10: Onslaught's hud in the game's font, its loading screen, the quit's flicker (built, not run)
+- ons_hud.cpp: the game's text draw 0xD8B80 (cdecl (frame, text): frame +0 x +4 y +8/+0xC scale +0x10 rgba floats;
+  text +0 font, +4 UTF-16 string, +8 scale; 0xCBA00 lays out, 0xD6C00 draws shadow then colour) wrapped: its first
+  call's frame and text copied ("ons hud: the game's text borrowed" logged), ours drawn with the string swapped,
+  inside the hud items' callbacks (cdecl (frame, item), plain ret): health 0xD8D90 (LIVES at 40,100), ammo 0xD84B0
+  (WAVE n OF m at 500,100, ENEMIES at 500,118), the top middle's text 0x1355B0 (its first call after the health:
+  SCORE and CASH centred at y 24), so hud.cpp's anchor pull and growth place them with that corner. Until the game
+  has drawn any text the imgui strips stand in (no wave or enemies there). Places and scale are guesses: unseen.
+- The loading screen: while onslaught is asked for and not in play, any "black intel" tip text becomes onslaught's
+  line; "find the shotgun" says "survive the waves"; the ids asked logged ("onslaught: loading text") to find the
+  rest of its lines.
+- The flicker after quitting: the night's tint applied while Active() outlived play (the loading after a quit);
+  OnslaughtNight now needs InPlay(). A guess at the cause: not reproduced.
+
+## 2026-12-10: Onslaught's hud banks, second pass (user's headset shot: too big, lives twice, score cut off) (built, not run)
+- ons_hud.cpp rewritten: words in the borrowed text font at half its size; numbers through the ammo count's own
+  callback 0xD84B0 (its item +0 UTF-16, +4 a style: +0/+4 an offset (zeroed in our copy), +8 the font, +0xC a turn;
+  0xCB6B0 lays out), its first all-digits call copied; boxes through 0xD9480's own body (rect x y w h, rgba +0x10;
+  item +0x10 a material, texture at +0x14: ours has none, and 0x26B530(0, 0) clears stage 0's texture first), a 0.55
+  grey and two white lines; hud.cpp's crosshair wrapper lets ours through (OnsHudDrawing). The health's callback runs
+  twice a frame: ours on every other. Banks (640x480 before the corner's pull): lives 28,92 104x26; wave and enemies
+  498,92 126x46; score and cash 248,10 144x48.
+- The dollar: the user's picture cut from its white (a flood fill from the edges), 48x48 alpha (src/game/
+  dollar_icon.h), drawn green in the card's pass at (1460, 0) 64 px, shown by xr.cpp at the hud's 285,44 (top middle
+  item: x 0.14 m left, 0.352 m up at 1.5 m, 0.072 m square), the imgui strips off once the game's fonts are borrowed.
+
+## 2026-12-10: the crash in Onslaught's hud banks (headset): the boxes' null texture
+- Tombstone: SIGSEGV reading guest 0 (host 0x100000000) in 0x2745E, from the xdk's draw (0x26B370 -> 0x26C410) under
+  the batch flush 0xD4C50 <- 0xD52D0 <- 0xD6850 <- our number through 0xD84B0 <- the health's wrapper. ons_hud.cpp's
+  Box had set stage 0's texture to null (0x26B530(0, 0)); the flush's draw reads the bound texture. Boxes dropped
+  (they need a real texture: a solid region of the hud's own, or the hud's panel sprite stretched). The dollar is
+  the imgui "$" again (green, 0.085 m), the picture's bitmap removed.
+- (user, after) the boxes removed altogether: Box and hud.cpp's pass-through for it deleted.
+- (later) The health's callback 0xD8D90 runs 8 times a frame (all anchored 0,0): the lives drawn on the first a
+  frame (by time, over 4 ms since the last). Score and cash in one row at half the ammo digits' size (the ammo
+  count's frame scale 33.07, the text's 5.33); the "$" quad at the hud's 322,27 (0.008, 0.42 m), 0.05 m. Checked on
+  the ragdoll build with the control's view: one lives number, the row right; the "$" quad sits off under a dev view
+  (its pose is the overridden head's), not checked in play.

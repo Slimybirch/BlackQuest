@@ -159,7 +159,14 @@ constexpr const char* kMissionName[8] = {"VEBLENSK CITY STREET", "TRENESKA BORDE
                                          "GRAZNEI BRIDGE",       "SPETRINIV GULAG"};
 constexpr const char* kDifficultyName[4] = {"EASY", "NORMAL", "HARD", "BLACK OPS"};
 std::atomic<int> g_mission{0}, g_difficulty{1};
-std::atomic<int> g_ask{0};          // 1 the game's mission select, 2 start the mission, 3 on to Difficulty
+std::atomic<int> g_ask{0};  // 1 the game's mission select, 2 start the mission, 3 on to Difficulty, 4 on to ONSLAUGHT's
+                            // difficulty page, 5 start its pick (g_ons_difficulty)
+std::atomic<int> g_ons_difficulty{0};
+std::atomic<bool> g_from_level{false};  // a level played since the front end was last here (co-op: back to CO-OP)
+// onslaught's difficulties: the waves to win (0 until death), and unlocked once the one before was won
+constexpr int kOnsWaves[4] = {9, 15, 21, 0};
+bool OnsUnlocked(int d) { return d == 0 || (Opt().onslaught_won >> (d - 1) & 1u); }
+std::string OnsLabel(int d) { return kOnsWaves[d] ? std::to_string(kOnsWaves[d]) + " WAVES" : std::string("UNLIMITED WAVES"); }
 std::atomic<bool> g_onslaught{false};  // CO-OP's MODE
 std::atomic<bool> g_picking{false};  // the mission select opened from here: its pick comes back, not started
 
@@ -293,17 +300,44 @@ void CoopRow(int row, int step, bool confirm, char (&text)[64]) {
             if (step) g_onslaught = !g_onslaught;
             put(g_onslaught ? "ONSLAUGHT (WIP)" : "STANDARD");
             break;
-        case 13:  // the MISSION MODE page: STANDARD MISSION, on to its difficulty
-        case 14:  // ONSLAUGHT
-            if (step && confirm) onslaught::SetRequested(row == 14), g_ask = 3;
+        case 13:  // the MISSION MODE page: STANDARD MISSION, on to the game's difficulty
+            if (step && confirm) onslaught::SetRequested(false), g_ask = 3;
             put("PRESS A");
             break;
+        case 14:  // ONSLAUGHT: on to its own difficulty page
+            if (step && confirm) onslaught::SetRequested(true), g_ask = 4;
+            put("PRESS A");
+            break;
+        case 15:  // ONSLAUGHT's difficulty page: EASY, NORMAL, HARD, BLACK OPS, each with its waves
+        case 16:
+        case 17:
+        case 18: {
+            const int d = row - 15;
+            if (!OnsUnlocked(d)) {
+                put("LOCKED: WIN " + std::string(kDifficultyName[d - 1]) + " FIRST");
+                break;
+            }
+            if (step && confirm) g_ons_difficulty = d, g_ask = 5;
+            put(OnsLabel(d) + " - PRESS A");
+            break;
+        }
         case 11:  // START MISSION: left and right the difficulty, A starts it (the host's: a partner follows)
             if (joined) {
                 put("THE HOST STARTS IT");
                 break;
             }
             if (step && !confirm) g_difficulty = (g_difficulty + 4 + step) % 4;
+            if (g_onslaught && onslaught::Available(kMissionLevel[g_mission])) {
+                // (onslaught: its waves after the difficulty, locked till the one before is won)
+                const int d = g_difficulty;
+                if (!OnsUnlocked(d)) {
+                    put(std::string(kDifficultyName[d]) + " - LOCKED");
+                    break;
+                }
+                if (step && confirm) g_ask = 2;
+                put(std::string(kDifficultyName[d]) + " - " + OnsLabel(d) + " - PRESS A");
+                break;
+            }
             if (step && confirm) g_ask = 2;
             put(std::string(kDifficultyName[g_difficulty]) + " - PRESS A");
             break;
@@ -311,6 +345,9 @@ void CoopRow(int row, int step, bool confirm, char (&text)[64]) {
             break;
     }
 }
+
+// coop_world.cpp, the level's logic tick (game thread): a level is played
+void NoteInLevel() { g_from_level = true; }
 
 // exit_menu.cpp's front end tick (the game thread, every page): the CO-OP page's asks served. The mission select is
 // reached as the options page's back (its mstrPageBack, then a back); its pick is taken as the Difficulty page comes
@@ -345,6 +382,21 @@ void CoopMenuTick(X86Context& ctx, uint32_t ui, uint32_t root, const char* page,
         OpenTitlePage(title_page, 7);
         flash::Set(ctx, menu, "mstrPageBack", flash::String(ctx, "OptionsMenuXbox"));
         W32(ui + layout::kMenuInput, layout::kInputBack);
+    } else if (options && g_ask == 4 && menu) {
+        // ONSLAUGHT picked on the MISSION MODE page: its own difficulty page, the options page loaded again as it
+        g_ask = 0;
+        OpenTitlePage("MissionModeSelect", 10);
+        flash::Set(ctx, menu, "mstrPageBack", flash::String(ctx, "OptionsMenuXbox"));
+        W32(ui + layout::kMenuInput, layout::kInputBack);
+        LOGR("menus: mission mode ONSLAUGHT, its difficulty page");
+    } else if (options && g_ask == 5) {
+        // its pick: the map picked in the mission select, at that difficulty
+        g_ask = 0;
+        const uint32_t game = R32(layout::kGame);
+        const int level = game ? int(G<int8_t>(game + 0x2020C)) : 0, d = g_ons_difficulty;
+        onslaught::SetRequested(true);
+        if (coop::LoadMission(ctx, level, d)) LOGR("menus: ONSLAUGHT on level %d, %s, %s", level, kDifficultyName[d], OnsLabel(d).c_str());
+        else LOGR("menus: ONSLAUGHT start refused (the game busy)");
     } else if (options && g_ask == 3 && menu) {
         // the MISSION MODE page's choice made: on to the game's Difficulty, the map already picked
         g_ask = 0;
@@ -365,7 +417,16 @@ void CoopMenuTick(X86Context& ctx, uint32_t ui, uint32_t root, const char* page,
         }
     } else if (g_picking && std::strncmp(page, "blacktitlemenu", 14) == 0) {
         g_picking = false;  // (backed out of the mission select)
+    } else if (g_from_level && menu && coop::Networked() &&
+               (std::strcmp(page, title_page) == 0 || std::strncmp(page, "MissionModeSelect", 17) == 0)) {
+        // (user 2026-12-10) in co-op, after a match (a mission's end, or quit), each player back to the CO-OP page
+        g_from_level = false;
+        OpenTitlePage(title_page, 7);
+        flash::Set(ctx, menu, "mstrPageBack", flash::String(ctx, "OptionsMenuXbox"));
+        W32(ui + layout::kMenuInput, layout::kInputBack);
+        LOGR("menus: co-op: the match over, back to CO-OP (from %s)", page);
     }
+    if (std::strncmp(page, "OptionsMenuXbox", 15) == 0) g_from_level = false;
 }
 
 // under the title menu's CO-OP page (user 2026-12-09: a keyboard under the main menu for addresses, a copy button for

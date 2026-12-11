@@ -60,6 +60,9 @@ void RequestSearch(uint16_t port);
 void Init();           // the settings and the command line, the socket; before boot
 bool Active();         // anything to run or draw: a partner, the echo or the probe
 bool Networked();      // a role and an open socket: the partner waits on this copy's packets
+bool OnslaughtHost(int& wave, int& left, bool& over);  // a joining copy: the host's onslaught waves (false: none)
+bool OnslaughtHostScore(int& score, int& kills);       // and its team score and kills
+bool OnslaughtPartnersOut();  // every partner in onslaught is out of lives (true alone)
 bool JoiningMission(); // joining/loading/catching up: wait for the host's world baseline
 void MissionTick(X86Context& ctx); // follow the host's mission, after native retry flow
 bool LoadMission(X86Context& ctx, int level, int difficulty, int stage = 1);

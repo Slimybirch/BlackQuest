@@ -39,6 +39,8 @@ bool Stereo();
 bool HeadHeight(float& y);
 // the head's look in local space (radians): yaw about +y, left positive; pitch, up positive
 bool HeadAngles(float& yaw, float& pitch);
+// dev (the control's "view"): the head turned to yaw, pitch (radians; left, up positive) whatever the headset does
+void SetDevView(bool on, float yaw = 0, float pitch = 0);
 // the hands' grips and the head's middle in local space (metres, metres a second), from the last frame's sync
 struct Hand {
     bool ok;
@@ -62,8 +64,9 @@ constexpr float kEyeRaise = 0.05f;
 // the paused game's menu (user 2026-11-26): a window fixed in the room ahead of the head as the pause comes up,
 // whichever way the game has turned; 2.5 ft wide 5 ft away (user: half the 5 ft at 2.5 ft, twice as far), then 30%
 // bigger (user 2026-11-26)
-// (user 2026-12-09: the same size as the title's menus: the theater screen's 3.2 m at 2.6 m, xr.cpp)
-constexpr float kMenuDistance = 2.6f, kMenuHalfWidth = 1.6f;
+// (user 2026-12-09: the same size as the title's menus: the theater screen's 3.2 m at 2.6 m, xr.cpp; 2026-12-10:
+// half that, 1.6 m at 2.6 m)
+constexpr float kMenuDistance = 2.6f, kMenuHalfWidth = 0.8f;
 // the settings panel beside it stays where the 5 ft menu at 2.5 ft had it (user: the panel is fine)
 constexpr float kPanelMenuDistance = 0.76f, kPanelMenuHalfWidth = 0.762f;
 // game thread: the game's rumble on the controllers (left motor the left hand, right the right), 0..65535
@@ -100,7 +103,8 @@ bool RenderEye(int eye, EyeView& out);
 bool BeginFrame();
 bool AcquireScreen(int eye, uint32_t& index);
 void ReleaseScreen(int eye);
-void EndFrame(bool drawn, bool theater = true, bool panel = false, bool card = false, bool tip = false);
+void EndFrame(bool drawn, bool theater = true, bool panel = false, bool card = false, bool tip = false,
+              bool score = false);
 // the test checklist's card (vr_totest.cpp): imgui drawn into the screen swapchain's top left kCardW x kCardH, shown
 // (card) on a small quad over the left wrist facing the head, when the settings panel isn't open; a hint (tip: the
 // launchers' "grip over your left shoulder") the strip under it, kTipH high from kTipY, on a smaller quad just over
@@ -117,6 +121,15 @@ void SetTags(const float (*at)[3], const float* width, int n);
 constexpr uint32_t kIconY = 600, kIconSize = 240, kIcons = 2;
 constexpr uint32_t kIconX[kIcons] = {0, 260};
 void SetIcons(const float (*at)[3], const float* size);
+// onslaught's score (vr_totest.cpp): a strip drawn by imgui into the same swapchain at (0, kScoreY), kScoreW x kScoreH,
+// in the card's pass; EndFrame (score) shows it head-locked at the hud's top middle, between health and ammo
+constexpr uint32_t kScoreY = 870, kScoreW = 640, kScoreH = 120;
+// and its lives (user 2026-12-10) beside it in the swapchain, shown under the hud's health
+constexpr uint32_t kLivesX = 660, kLivesW = 320;
+// the cash's green dollar (vr_totest.cpp, from the user's picture) at (kDollarX, 0), kDollarPx square, in the card's
+// pass; SetDollar (render thread, before EndFrame) shows it at the score bank's cash in place of the strips
+constexpr uint32_t kDollarX = 1460, kDollarPx = 64;
+void SetDollar(bool on);
 // render thread: where the right controller's ray meets the card (0..1 across and down); false: off it or not shown
 bool CardPointer(float& u, float& v);
 // the settings panel over play (stereo): the screen's swapchain on a quad 1 m ahead of where the head looked when it

@@ -216,7 +216,7 @@ X86_FUNC(sub_001F3A80) {
     uint32_t id = R32(ctx.esp + 4);
     __imp__sub_001F3A80(ctx, base);
     // onslaught's caption: its name for "4 days earlier", a night time, "survive" for the first objective
-    if (uint32_t text = onslaught::Text(id)) {
+    if (uint32_t text = onslaught::Text(id, ctx.eax)) {
         ctx.eax = text;
         return;
     }

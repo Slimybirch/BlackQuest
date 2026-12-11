@@ -304,6 +304,9 @@ int64_t NowMs() {
 }  // namespace
 
 namespace game {
+// ons_hud.cpp: the hud item drawing now, its anchor (vr; -1 none)
+float HudItemAnchorX() { return g_vr_ax; }
+float HudItemAnchorY() { return g_vr_ay; }
 void VrNoBlur();  // vr_body.cpp: the screen blur off in the headset
 // native/touch.cpp: the touch controls stay up over a hint's pause, which stops the look as a cutscene does
 bool HudShown() { return NowMs() - g_hud_ms.load(std::memory_order_relaxed) < 250; }

@@ -369,6 +369,15 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
   - [ ] (user 2026-12-09, later) Onslaught: keep going: the enemies that still find no spot in sight and idle;
         remove the two allied squad mates from the Onslaught level (they kill the enemies, not a fair fight); the prize
         screen, lives and game over still untested; the joining copy told the mode in co-op
+  - [ ] (2026-12-10, built, run on the ragdoll build) Onslaught score, shop and end page: confirm in the headset (a real
+        head shot and melee kill scored as such, the shop card's buttons by hand, the strip's place); the joining
+        co-op player has no shop (its cash isn't counted: the host's kills only)
+  - [ ] co-op Onslaught's end page: Quit (and the host's restart for a player who quit) the same on every copy
+  - [ ] (user 2026-12-10) the museum door blown open just before wave 4 (the campaign's trigger), opening the rest of the
+        map: the door not found yet (NOTES); needs the user's place in front of it (the 5 s position log + a screenshot)
+  - [ ] (user 2026-12-10) a moon in Onslaught's sky lighting the map (mission 2's look): the blue done, the moon not
+  - [ ] (user 2026-12-10) watch the user's video (Oculus/VideoShots, com.slimybirch.blackquest-20261210-223457-0.mp4)
+        and find why enemies don't always fight the player
   - [ ] after choosing a map (single or co-op): STANDARD MISSION or ONSLAUGHT; co-op shows "Veblensk City Street
         (Onslaught)". Onslaught itself is ENDLESS.md (the waves mode, named Onslaught 2026-12-09)
 
@@ -500,20 +509,20 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       weapons up by hand" item)
 
 ## From the user's test runs (2026-11-27: the in-game checklist's fails)
-- [ ] M249: lift its top cover by hand to reload (user): the off hand's grip on the cover's back, up to open, the
+- [x] M249: lift its top cover by hand to reload (user): the off hand's grip on the cover's back, up to open, the
       belt box out and in, down to shut. User 2026-12-09: every step on the game's own reload animation, a grip point
       each: the box, the top cover, the rounds laid in, the cover shut, the charging handle racked (agent at work)
-- [ ] M249: its right side still isn't right (checklist fail: receiver wall, plates, slot, port cover, handguard
+- [x] M249: its right side still isn't right (checklist fail: receiver wall, plates, slot, port cover, handguard
       against the left); the user may have shots of it
 - [ ] the SPAS's and Remington's shell in the hand (failed before the pinch fix of 2026-11-27: check again)
 - [x] (user 2026-12-09: works) M16+M203: after its shot, pushing the M203's barrel forward quickly doesn't open it; after firing it, the game
       plays its reload animation (user: no animation, the barrel worked by hand only)
 - [x] magnum: it can't fire while open (user 2026-12-02: the checklist's fail was mislabelled)
-- [ ] magnum: taking a speed loader at the chest with the off hand's grip, held between thumb and fingers (fail):
+- [x] magnum: taking a speed loader at the chest with the off hand's grip, held between thumb and fingers (fail):
       it shows only the rounds left from the last load (or one); taken at the chest it should be a full loader of six (user).
       User 2026-12-09: the grip at the chest starts the game's hold of the loader from its animation, held till
       the rounds are in the gun, and the loading in on the game's animation too
-- [ ] magnum: a game animation still takes over the magnum or the hands while it's out (fail): after every shot it
+- [x] magnum: a game animation still takes over the magnum or the hands while it's out (fail): after every shot it
       plays the hammer clicking back; keep the gun's parts moving (and the sound) but not the arms or hands (user).
       2026-12-01: every arm bone frozen as settled (not relative to the gun hand, which the pull turned): test
 - [ ] magnum: spinning the cylinder by hand (built 2026-12-02): a light buzz in the swiping hand at contact, a barely felt
@@ -551,6 +560,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       g_grl_take_fwd; the M16+M203's ride, off_back = -0.13 x VrSlide, is the pattern)
 
 ## Co-op (user 2026-12-08)
+- [ ] (user 2026-12-10) a partner's held gun drawn with its real model (the game's world model of the gun it holds, as a dropped gun's): the pistol grip is right but the gun in the partner's hand is flat, without detail
 - [ ] a health bar under each partner's name tag (vr_tags.cpp): small, made of little segments like the game's own
       health bar, colour-coded the same way as the game's (its colours by how much is left); the partner's health
       sent with the tag's data (coop)
