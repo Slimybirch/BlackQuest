@@ -137,6 +137,9 @@ missing into `Tools\` (or the tools folder you chose), checking each download's 
 Requirements: Windows 10 1803 or newer, .NET Framework 4.8, your own legal *Black* Xbox `.iso`, and for PCVR an
 active OpenXR runtime. `dist\` holds code recompiled from your disc: keep it to yourself.
 
+Co-op works across Quest, PCVR and Steam Frame, but every player must build from the same game disc (the same region
+and revision `.iso`): copies built from different discs refuse each other's co-op packets.
+
 ### Updating
 
 When a new release is out, the headset says so at launch (it checks over Wi-Fi) with how long the update takes.

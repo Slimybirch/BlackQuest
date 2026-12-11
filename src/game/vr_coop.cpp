@@ -33,6 +33,7 @@ inline int CloseSocket(int s) { return ::close(s); }
 #include "common/options.h"
 #include "core/log.h"
 #include "game/coop.h"
+#include "game/coop_net.h"
 #include "game/flash.h"
 #include "game/layout.h"
 #include "game/onslaught.h"
@@ -90,6 +91,16 @@ void AskPublicAddress() {
 // this headset's address on its own network (Wi-Fi), for players in the same house
 std::string LocalAddress() {
     std::string out;
+#ifdef _WIN32
+    // a real adapter first: not WSL, Hyper-V, a VPN or a VM's (coop_net.cpp)
+    for (const coop::net::LanInterface& l : coop::net::LanInterfaces()) {
+        in_addr a{};
+        a.s_addr = l.addr;
+        char ip[INET_ADDRSTRLEN] = {};
+        inet_ntop(AF_INET, &a, ip, sizeof ip);
+        return ip;
+    }
+#endif
     ifaddrs* list = nullptr;
     if (getifaddrs(&list) != 0) return out;
     for (ifaddrs* i = list; i; i = i->ifa_next) {

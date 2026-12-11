@@ -152,10 +152,13 @@ constexpr int kMaxDatagram = 1170; // also fits the EOS P2P transport
 // blackquest: a VR player's gun, the barrel's direction in the world (its body aims along it, not its head's view),
 // in a packet of its own after each state: the state keeps the flat mod's layout so a PC copy still talks to this
 // one (it takes only a state of its exact size; it passes over a type it doesn't know). vr_aim 0: a flat player
+// (packed, with the tail padding written out, so the sizes stay the ones peers already check: 36 and 104)
+#pragma pack(push, 1)
 struct VrAim {
     Header h;
     float aim[3];
     uint8_t vr_aim;
+    uint8_t pad[3];
 };
 // blackquest: what the partner's body shows (user 2026-12-04): the gun in its hand (the weapon type's name, 0 none)
 // and its real hands (hands: bit 0 the left, bit 1 the right) for the arms' posing: each grip point from the
@@ -166,7 +169,11 @@ struct VrBody {
     uint32_t weapon_lo, weapon_hi;
     float hand[2][3], fwd[2][3], up[2][3];
     uint8_t hands;
+    uint8_t pad[3];
 };
+#pragma pack(pop)
+static_assert(sizeof(VrAim) == 36, "VrAim is on the wire");
+static_assert(sizeof(VrBody) == 104, "VrBody is on the wire");
 union Packet {
     Header h;
     VrAim vr;
@@ -1480,6 +1487,9 @@ void BeginFrame(X86Context& ctx) {
             Hello query{Make(kDiscover, now), {}};
             std::memcpy(query.xbe_sha1, kImageSha1, 40);
             net::Send({0xFFFFFFFFu, g_search_port}, &query, sizeof query);
+            // and each real interface's own broadcast: the limited one leaves by one adapter only (Windows)
+            for (const net::LanInterface& l : net::LanInterfaces())
+                if (l.broadcast) net::Send({l.broadcast, g_search_port}, &query, sizeof query);
             net::Send({net::Resolve("127.0.0.1"), g_search_port}, &query, sizeof query);
             g_search_tx = now;
         }

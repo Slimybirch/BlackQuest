@@ -7,12 +7,16 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 inline int CloseSocket(int s) { return ::close(s); }
 #endif
 
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <fstream>
 
@@ -66,7 +70,59 @@ bool SendOn(int s, const Peer& to, const void* p, int n) {
     return ::sendto(s, p, size_t(n), 0, reinterpret_cast<sockaddr*>(&a), sizeof a) == n;
 }
 
+#ifdef _WIN32
+// adapters that are not the player's real network: a virtual switch, a VM, a VPN or a tunnel
+bool VirtualAdapter(const std::string& name) {
+    std::string n;
+    for (char c : name) n += char(std::tolower((unsigned char)c));
+    for (const char* key : {"vethernet", "wsl", "hyper-v", "virtual", "vmware", "vbox", "tailscale", "zerotier", "tap",
+                            "tun", "wintun", "wireguard", "openvpn", "vpn", "loopback", "pseudo"})
+        if (n.find(key) != std::string::npos) return true;
+    return false;
+}
+#endif
+
 }  // namespace
+
+std::vector<LanInterface> LanInterfaces() {
+    std::vector<LanInterface> all;
+    ifaddrs* list = nullptr;
+    if (getifaddrs(&list) != 0) return all;
+    for (ifaddrs* i = list; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK)) continue;
+        LanInterface l;
+        l.addr = reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr;
+        const uint8_t* b = reinterpret_cast<const uint8_t*>(&l.addr);
+        if (b[0] == 169 && b[1] == 254) continue;  // link-local: no network behind it
+        l.name = i->ifa_name ? i->ifa_name : "";
+#ifdef _WIN32
+        if (VirtualAdapter(l.name)) continue;
+#endif
+        if (i->ifa_netmask) {
+            uint32_t mask = reinterpret_cast<sockaddr_in*>(i->ifa_netmask)->sin_addr.s_addr;
+            uint32_t broadcast = l.addr | ~mask;
+            if (mask != 0 && broadcast != l.addr) l.broadcast = broadcast;
+        }
+        all.push_back(l);
+    }
+    freeifaddrs(list);
+#ifdef _WIN32
+    // 172.16.0.0/12 is where Hyper-V, WSL and Docker put their switches: dropped when a 192.168 or 10 adapter exists
+    auto home = [](const LanInterface& l) {
+        const uint8_t* b = reinterpret_cast<const uint8_t*>(&l.addr);
+        return (b[0] == 192 && b[1] == 168) || b[0] == 10;
+    };
+    if (std::any_of(all.begin(), all.end(), home))
+        all.erase(std::remove_if(all.begin(), all.end(),
+                                 [](const LanInterface& l) {
+                                     const uint8_t* b = reinterpret_cast<const uint8_t*>(&l.addr);
+                                     return b[0] == 172 && b[1] >= 16 && b[1] <= 31;
+                                 }),
+                  all.end());
+    std::stable_sort(all.begin(), all.end(), [&](const LanInterface& a, const LanInterface& b) { return home(a) && !home(b); });
+#endif
+    return all;
+}
 
 bool Open(uint16_t port) {
     Close();

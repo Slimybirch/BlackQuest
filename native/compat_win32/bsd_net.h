@@ -13,8 +13,10 @@
 #include <iphlpapi.h>
 
 #include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <type_traits>
 
 using ssize_t = long long;
@@ -82,13 +84,31 @@ ssize_t send(int s, const P* p, size_t n, int flags) {
 
 // getifaddrs over the adapter list: the ipv4 addresses of the adapters that are up
 #define IFF_LOOPBACK 0x8
+#ifndef IFF_BROADCAST
+#define IFF_BROADCAST 0x2
+#endif
+// ifa_name is "<friendly name> | <description>" (utf-8): the adapter's GUID says nothing of what it is
 struct ifaddrs {
     ifaddrs* ifa_next;
     char* ifa_name;
     unsigned int ifa_flags;
     sockaddr* ifa_addr;
+    sockaddr* ifa_netmask;
+    sockaddr* ifa_broadaddr;
     sockaddr_in addr_storage;
+    sockaddr_in mask_storage;
+    sockaddr_in broad_storage;
 };
+
+inline std::string WideToUtf8(const wchar_t* w) {
+    if (!w || !*w) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return {};
+    std::string s(size_t(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+    s.resize(size_t(n - 1));
+    return s;
+}
 
 inline void freeifaddrs(ifaddrs* list) {
     while (list) {
@@ -123,8 +143,18 @@ inline int getifaddrs(ifaddrs** out) {
                 auto* i = new ifaddrs{};
                 std::memcpy(&i->addr_storage, u->Address.lpSockaddr, sizeof i->addr_storage);
                 i->ifa_addr = reinterpret_cast<sockaddr*>(&i->addr_storage);
-                i->ifa_name = _strdup(a->AdapterName ? a->AdapterName : "");
-                i->ifa_flags = a->IfType == IF_TYPE_SOFTWARE_LOOPBACK ? IFF_LOOPBACK : 0;
+                std::string label = WideToUtf8(a->FriendlyName) + " | " + WideToUtf8(a->Description);
+                i->ifa_name = _strdup(label.c_str());
+                i->ifa_flags = a->IfType == IF_TYPE_SOFTWARE_LOOPBACK ? IFF_LOOPBACK : IFF_BROADCAST;
+                // the mask from the prefix length, the directed broadcast from both
+                unsigned prefix = u->OnLinkPrefixLength > 32 ? 32 : u->OnLinkPrefixLength;
+                uint32_t mask = prefix ? htonl(0xFFFFFFFFu << (32 - prefix)) : 0;
+                i->mask_storage.sin_family = AF_INET;
+                i->mask_storage.sin_addr.s_addr = mask;
+                i->ifa_netmask = reinterpret_cast<sockaddr*>(&i->mask_storage);
+                i->broad_storage.sin_family = AF_INET;
+                i->broad_storage.sin_addr.s_addr = i->addr_storage.sin_addr.s_addr | ~mask;
+                i->ifa_broadaddr = reinterpret_cast<sockaddr*>(&i->broad_storage);
                 *tail = i;
                 tail = &i->ifa_next;
             }
