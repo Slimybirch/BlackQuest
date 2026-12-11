@@ -43,8 +43,8 @@ or endorsed by them.
   stance, height and turning.
 - **HD textures**: the Builder can convert the *BLACK HD Reimagined* texture pack, if you have it, for the
   headset (optional, not included).
-- **Co-op** from black-seamless-coop, being brought to the headset (host or join over the internet or the same
-  Wi-Fi).
+- **Crossplay Co-op** from black-seamless-coop, being brought to the supported headsets (host or join over the internet or the same
+  Wi-Fi). It uses public IP for discovery online and host must forward port 45410 (or another if so desired, this is just the default) from their device they host from. Only play with those you trust!
 
 ## Controls (Touch controllers)
 
