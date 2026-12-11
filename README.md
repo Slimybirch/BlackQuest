@@ -98,12 +98,12 @@ The log of each build and conversion is in `Android/data/com.slimybirch.blackque
 how the APK is made: [ondevice/README.md](ondevice/README.md). The Builder below is the other way, building on
 your PC.
 
-### The easy way: BlackQuest Builder
+###: BlackQuest Builder
 
 1. Download `BlackQuest-<version>.zip` from [Releases](https://github.com/Slimybirch/BlackQuest/releases) and unzip
    it to a short path such as `C:\BlackQuest`. It holds this source, `BlackQuestBuilder.exe` and the recompiler
    prebuilt in `tools\bin`, so **no Visual Studio is needed**.
-2. Start `BlackQuestBuilder.exe`. Pick your disc image and your Quest (plugged in by USB with USB debugging
+2. Start `BlackQuestBuilder.exe`. Pick your disc image (it is also advisable to rename the iso for a PC build as well) and your Quest (plugged in by USB with USB debugging
    allowed, or over Wi-Fi by its address), and the HD texture pack if you have it.
 3. Press **BUILD & INSTALL**. It downloads what is missing into a tools folder (Java, the Android SDK, Python, git),
    asking first; builds the game from your disc; installs it; and copies the disc to the headset. The first build
