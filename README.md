@@ -7,13 +7,15 @@ the headset. It is built on [black-android](https://github.com/ranggacasper/blac
 statically recompiled to C++ with [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) and built for arm64,
 with OpenXR for the headset and Vulkan for drawing.
 
+**Coming soon to PCVR, and Steam Frame!**
+
 > [!IMPORTANT]
 > This repository contains **no game data and no game code**. The game is always built from your own disc of
 > *Black* for the original Xbox: on the headset by the published on-headset APK (it holds only the build tools and
-> BlackQuest's own code, checked for game files before each release), or on your PC by the Builder. An APK built on
+> Black XR's own code, checked for game files before each release), or on your PC by the Builder. An APK built on
 > your PC contains code recompiled from your disc: keep it to yourself.
 
-BlackQuest is in development. *Black* is a trademark of its respective owners; this project is not affiliated with
+Black XR is in development. *Black* is a trademark of its respective owners; this project is not affiliated with
 or endorsed by them.
 
 ## Features
@@ -85,14 +87,14 @@ No PC build needed: the headset recompiles and compiles the game from your disc 
 
 1. Copy your disc image to the headset as `/storage/emulated/0/Black/Black.iso` (the `Black` folder at the top of its
    storage; a `default.xbe` there works too). USA or Europe release.
-2. Install the on-device APK (`BlackQuest-OnDevice.apk`) and start **BlackQuest** from the Library's
+2. Install the on-device APK (`BlackXR-<version>-Quest.apk`) and start **Black XR** from the Library's
    **Unknown Sources**.
 3. Allow **file access** when asked (the build screen's **File access** button opens the setting).
 4. Wait: the build starts by itself and takes about 3 to 5 minutes. The game starts when it's done. You can take
    the headset off meanwhile; the build keeps going. After an update of the APK it builds again the same way.
 
 **HD textures** (optional, and they can be added any time later): copy the *BLACK HD Reimagined* pack's folder
-(the one with `SLUS-21376` in it) into `/storage/emulated/0/Black`, open BlackQuest, tap anywhere on the build
+(the one with `SLUS-21376` in it) into `/storage/emulated/0/Black`, open Black XR, tap anywhere on the build
 screen during its countdown to stay there, and tap **Convert HD textures** (a minute or so; ticked, *Also convert the
 HD textures* does it with the first build). Then turn them on in the game: **VR SETTINGS > TEXTURES > HD PACK**.
 
@@ -100,17 +102,17 @@ The log of each build and conversion is in `Android/data/com.slimybirch.blackque
 how the APK is made: [ondevice/README.md](ondevice/README.md). The Builder below is the other way, building on
 your PC.
 
-###: BlackQuest Builder
+###: Black XR Builder
 
 1. Download `BlackXR-<version>.zip` from [Releases](https://github.com/Slimybirch/BlackXR/releases) and unzip
-   it to a short path such as `C:\BlackQuest`. It holds this source, `BlackQuestBuilder.exe` and the recompiler
+   it to a short path such as `C:\BlackXR`. It holds this source, `BlackQuestBuilder.exe` and the recompiler
    prebuilt in `tools\bin`, so **no Visual Studio is needed**.
 2. Start `BlackQuestBuilder.exe`. Pick your disc image (it is also advisable to rename the iso for a PC build as well) and your Quest (plugged in by USB with USB debugging
    allowed, or over Wi-Fi by its address), and the HD texture pack if you have it.
 3. Press **BUILD & INSTALL**. It downloads what is missing into a tools folder (Java, the Android SDK, Python, git),
    asking first; builds the game from your disc; installs it; and copies the disc to the headset. The first build
    takes about 10 minutes, later ones are quick.
-4. On the headset, start **BlackQuest** from the Library's **Unknown Sources**.
+4. On the headset, start **Black XR** from the Library's **Unknown Sources**.
 
 Your APK is signed with your PC's own Android key (`%USERPROFILE%\.android\debug.keystore`): later builds from the
 same PC install over it and keep your settings and saves. A build from another PC must be uninstalled first.

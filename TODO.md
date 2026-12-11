@@ -566,6 +566,7 @@ CoD4 VR (jplakon/CallOfDuty4_VR) is GPL-3.0: design facts only, never its code.
       sent with the tag's data (coop)
 
 ## Separate project: PC VR (user 2026-12-07, on hold)
+- [ ] (user 2026-12-11) the Builder builds the PC version too, once a PC version exists (a choice: Quest or PC)
 - [ ] (user 2026-12-11) a Steam Frame version that plays co-op with Quest players: find what the Frame runs (its OS, CPU,
       OpenXR runtime, whether it takes an Android arm64 APK or needs a Linux arm64 build of the host), then the same
       co-op protocol (kProtocol) and xbe check on both so a Frame and a Quest can join each other; the name decided
