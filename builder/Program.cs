@@ -16,7 +16,7 @@ static class Program {
         string root = FindRoot(AppDomain.CurrentDomain.BaseDirectory);
         if (root == null) {
             MessageBox.Show("Put BlackQuestBuilder.exe in the BlackQuest folder (the one with build.bat) and start it from there.",
-                            "BlackQuest Builder");
+                            "Black XR Builder");
             return;
         }
         // an update's old Builder, renamed while it ran
@@ -98,7 +98,7 @@ static class Program {
             if (u > 0 && u + 2 < a.Length) {
                 var w = new StreamWriter(l > 0 && l + 1 < a.Length ? a[l + 1] : Path.Combine(root, "out", "update.log"), false) { AutoFlush = true };
                 string src = a[u + 1];
-                var r = new Release { Tag = a[u + 2], Name = "BlackQuest " + a[u + 2], Zip = src.Contains("://") ? src : new Uri(Path.GetFullPath(src)).AbsoluteUri };
+                var r = new Release { Tag = a[u + 2], Name = "Black XR " + a[u + 2], Zip = src.Contains("://") ? src : new Uri(Path.GetFullPath(src)).AbsoluteUri };
                 bool ok = Updater.Apply(root, r, line => w.WriteLine(line), out bool changed);
                 w.WriteLine((ok ? "== OK" : "== FAILED") + (changed ? ", the Builder changed" : ""));
                 w.Close();

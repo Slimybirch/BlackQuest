@@ -21,7 +21,7 @@ public sealed class Release {
 }
 
 public static class Updater {
-    const string Latest = "https://api.github.com/repos/Slimybirch/BlackQuest/releases/latest";
+    const string Latest = "https://api.github.com/repos/Slimybirch/BlackXR/releases/latest";
     public const string ExeName = "BlackQuestBuilder.exe";
 
     public static string Installed(string root) {

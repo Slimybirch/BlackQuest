@@ -14,7 +14,7 @@
     <BaseIntermediateOutputPath>..\out\builder\obj\</BaseIntermediateOutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Product>BlackQuest Builder</Product>
+    <Product>Black XR Builder</Product>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.IO.Compression" />

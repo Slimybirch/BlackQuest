@@ -1,4 +1,6 @@
-# BlackQuest
+# Black XR
+
+*Formerly BlackQuest.*
 
 A standalone Meta Quest 3 VR port of *Black* (Criterion, 2006), the original Xbox version, running natively on
 the headset. It is built on [black-android](https://github.com/ranggacasper/black-android): the game's x86 code is
@@ -100,7 +102,7 @@ your PC.
 
 ###: BlackQuest Builder
 
-1. Download `BlackQuest-<version>.zip` from [Releases](https://github.com/Slimybirch/BlackQuest/releases) and unzip
+1. Download `BlackXR-<version>.zip` from [Releases](https://github.com/Slimybirch/BlackXR/releases) and unzip
    it to a short path such as `C:\BlackQuest`. It holds this source, `BlackQuestBuilder.exe` and the recompiler
    prebuilt in `tools\bin`, so **no Visual Studio is needed**.
 2. Start `BlackQuestBuilder.exe`. Pick your disc image (it is also advisable to rename the iso for a PC build as well) and your Quest (plugged in by USB with USB debugging

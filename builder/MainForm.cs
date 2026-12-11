@@ -31,7 +31,7 @@ public sealed class MainForm : Form {
     public MainForm(string folder, bool afterUpdate = false, bool hdRedo = false) {
         pipe = new Pipeline(folder);
         settings = Settings.Load();
-        Text = "BlackQuest Builder";
+        Text = "Black XR Builder";
         BackColor = Bg;
         ForeColor = Fg;
         Font = new Font("Segoe UI", 10f);
@@ -45,7 +45,7 @@ public sealed class MainForm : Form {
         Controls.Add(root);
 
         var title = new Label { Text = "BLACKQUEST", Font = new Font("Segoe UI Black", 26f, FontStyle.Bold), ForeColor = Gold, AutoSize = true };
-        var sub = new Label { Text = "Builds BlackQuest for your Quest from your own copy of Black, and installs it.", ForeColor = Dim, AutoSize = true, Margin = new Padding(3, 0, 3, 14) };
+        var sub = new Label { Text = "Builds Black XR for your Quest from your own copy of Black, and installs it.", ForeColor = Dim, AutoSize = true, Margin = new Padding(3, 0, 3, 14) };
         root.Controls.Add(title);
         root.Controls.Add(sub);
         // a newer release (Updater): what it changes, and one button to update, rebuild and install
@@ -179,7 +179,7 @@ public sealed class MainForm : Form {
         FormClosing += (s, e) => {
             Save();
             if (worker != null && worker.IsAlive) {
-                if (MessageBox.Show(this, "A build is running. Stop it and close?", "BlackQuest Builder", MessageBoxButtons.YesNo) != DialogResult.Yes) { e.Cancel = true; return; }
+                if (MessageBox.Show(this, "A build is running. Stop it and close?", "Black XR Builder", MessageBoxButtons.YesNo) != DialogResult.Yes) { e.Cancel = true; return; }
                 pipe.Cancel = true;
             }
         };
@@ -306,7 +306,7 @@ public sealed class MainForm : Form {
         if (update.HdRedo) what += "\nThe HD textures are converted and copied to the headset again.";
         if (device.SelectedIndex <= 0) what += "\n\nNo headset is picked: it will be built, not installed.";
         if (MessageBox.Show(this, "Update to " + update.Name + "?\n\n" + what + "\n\nYour settings and saves on the headset stay.",
-                            "BlackQuest Builder", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                            "Black XR Builder", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         Save();
         Release r = update;
         go.Enabled = installOnly.Enabled = updateBtn.Enabled = false;
@@ -348,13 +348,13 @@ public sealed class MainForm : Form {
         pipe.SdkOverride = settings.Sdk;
         pipe.CleanupAfter = cleanup.Checked;
         pipe.Ask = question => (bool)Invoke((Func<bool>)(() =>
-            MessageBox.Show(this, question, "BlackQuest Builder", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes));
+            MessageBox.Show(this, question, "Black XR Builder", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes));
         worker = new Thread(() => {
             bool ok = installOnlyRun ? pipe.Install(serial, isoPath, hdPath.Length > 0) : pipe.Run(isoPath, hdPath, serial);
             BeginInvoke((Action)(() => {
                 go.Enabled = installOnly.Enabled = true;
                 if (!ok) stage.Text = "Stopped: see the log.";
-                else if (serial != null) MessageBox.Show(this, "BlackQuest is on your headset.\nFind it in the Library under Unknown Sources.", "Done");
+                else if (serial != null) MessageBox.Show(this, "Black XR is on your headset.\nFind it in the Library under Unknown Sources.", "Done");
             }));
         }) { IsBackground = true };
         worker.Start();

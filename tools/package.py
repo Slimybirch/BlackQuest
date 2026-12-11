@@ -1,6 +1,6 @@
 """the release zip and its notes: the source (what git tracks, and new files it doesn't ignore), the Builder and the recompiler prebuilt in tools/bin
 with its licences. Never the game's files: only what git tracks plus those built tools, each checked by name.
-python -I tools/package.py -> out/release/BlackQuest-<VERSION>.zip and notes.md (the release's body: what changed
+python -I tools/package.py -> out/release/BlackXR-<VERSION>.zip and notes.md (the release's body: what changed
 since the last tag, and the markers the Builder and the headset read: "Rebuild: full" when the game's code is
 recompiled, "HD textures: redo" when the HD textures must be converted again). MANIFEST.txt in the zip lists its
 files, so the Builder's update removes the ones a release drops"""
@@ -24,7 +24,9 @@ if dirty:
 files = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], cwd=root,
                        capture_output=True, check=True).stdout.decode().split(chr(0))
 os.makedirs(os.path.join(root, 'out', 'release'), exist_ok=True)
-out = os.path.join(root, 'out', 'release', 'BlackQuest-%s.zip' % version)
+# (renamed Black XR 2026-12-11: the updaters pick assets by .zip/.apk, not name; the folder inside stays BlackQuest/,
+# which the Builder's updater unpacks)
+out = os.path.join(root, 'out', 'release', 'BlackXR-%s.zip' % version)
 bad = ('.iso', '.xbe', '.apk', '.keystore', '.jks', '.dds')
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
     for f in sorted(x for x in files if x):
@@ -60,7 +62,7 @@ if not items:
 notes = ['## What\'s Changed'] + items + ['', 'Rebuild: ' + ('full' if full else 'quick')]
 if hd:
     notes.append('HD textures: redo')
-notes += ['', 'Update with BlackQuest Builder on your PC (it checks for updates when it starts); a first install: '
+notes += ['', 'Update with Black XR Builder on your PC (it checks for updates when it starts); a first install: '
           'download the zip below and see the README.']
 open(os.path.join(root, 'out', 'release', 'notes.md'), 'w', encoding='utf-8', newline='\n').write('\n'.join(notes) + '\n')
 print('notes: since', prev or 'the start', '-', len(subjects), 'commits, rebuild', 'full' if full else 'quick',

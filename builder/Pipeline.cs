@@ -245,7 +245,7 @@ public sealed class Pipeline {
             if (sb.ToString().Contains("offline") || sb.ToString().Contains("not found"))
                 Log("The headset isn't answering (asleep, or its Wi-Fi debugging dropped): put it on to wake it, press Refresh, and try again.");
             if (sb.ToString().Contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE"))
-                Log("The headset has BlackQuest signed by another PC. Uninstall it there first (your saves go with it).");
+                Log("The headset has Black XR signed by another PC. Uninstall it there first (your saves go with it).");
             Log("The install failed.");
             return false;
         }
@@ -267,10 +267,10 @@ public sealed class Pipeline {
                 Log("The disc is in the app's folder on the headset already.");
                 copy = false;
             } else if (own.Trim().Length > 0) {
-                copy = Ask("The headset has a different disc image in BlackQuest's folder:\n" + own.Trim() + "\n\nReplace it with " + Path.GetFileName(iso) + "?");
+                copy = Ask("The headset has a different disc image in Black XR's folder:\n" + own.Trim() + "\n\nReplace it with " + Path.GetFileName(iso) + "?");
                 if (copy) Shell(device, "rm -f " + dir + "/*.iso");
             } else if (sharedSame) {
-                copy = Ask("The disc is on the headset already, in its Black folder (BlackQuest reads it there once you allow its storage access when it starts).\n\nCopy it into BlackQuest's own folder as well (1.7 GB more, no permission needed)?");
+                copy = Ask("The disc is on the headset already, in its Black folder (Black XR reads it there once you allow its storage access when it starts).\n\nCopy it into BlackQuest's own folder as well (1.7 GB more, no permission needed)?");
             } else {
                 copy = true;
             }
@@ -302,7 +302,7 @@ public sealed class Pipeline {
                 Log("HD textures on the headset: turn them on in VR SETTINGS, GRAPHICS, TEXTURES: HD PACK.");
             }
         }
-        Progress(100, "Done: start BlackQuest on the headset (Library, Unknown Sources)");
+        Progress(100, "Done: start Black XR on the headset (Library, Unknown Sources)");
         return true;
     }
 

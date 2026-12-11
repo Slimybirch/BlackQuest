@@ -460,7 +460,7 @@ bool Init() {
                 exts[ext_count++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME, g_refresh_ext = true;
     }
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO, &ai};
-    std::strcpy(ci.applicationInfo.applicationName, "BlackQuest");
+    std::strcpy(ci.applicationInfo.applicationName, "Black XR");
     ci.applicationInfo.applicationVersion = 1;
     std::strcpy(ci.applicationInfo.engineName, "XboxXBE-Recomp");
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;

@@ -4351,3 +4351,16 @@ waves, then ENDLESS.md's lives and readout. Built, not run (no headset in this s
   count's frame scale 33.07, the text's 5.33); the "$" quad at the hud's 322,27 (0.008, 0.42 m), 0.05 m. Checked on
   the ragdoll build with the control's view: one lives number, the row right; the "$" quad sits off under a dev view
   (its pose is the overridden head's), not checked in play.
+
+## 2026-12-11: renamed Black XR (step 1, the app side; not committed)
+- What players see: the app's name (strings.xml, the ragdoll build's too; the headset build's manifest takes the same
+  string), OpenXR's applicationName, the fps watermark, the Builder's title, captions and messages (its Product),
+  the README's title ("formerly BlackQuest"), the release zip's name (BlackXR-<VERSION>.zip) and the notes' Builder
+  line.
+- Kept on purpose: the package id com.slimybirch.blackquest (saves, settings, updates over the old install), the
+  zip's inner folder BlackQuest/ (the Builder's updater unpacks that), BlackQuestBuilder.exe (its self-update swaps
+  that name), the repo URL in Updater.cs and UpdateChecker.java (to change after the repo's rename; GitHub redirects
+  the old one meanwhile), the code's "blackquest:" comments. The updaters take a release's files by .zip/.apk, not
+  by name, so the new names don't stop old installs updating.
+- The Builder's exe is rebuilt at the next release (its new texts are only in the source now).
+- (after) The repo renamed BlackXR (gh repo rename); origin set to github.com/Slimybirch/BlackXR; the updaters' and README's addresses changed to it (old installs reach it through GitHub's redirect).
