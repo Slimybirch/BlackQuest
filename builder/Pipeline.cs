@@ -33,6 +33,10 @@ public sealed class Pipeline {
     public Action<string> Log = _ => { };
     public Action<int, string> Progress = (_, __) => { };  // percent, the stage's name
     public volatile bool Cancel;
+    // what is built: the Quest's APK, or a desktop build with the tools in DesktopTools (cmake, ninja, llvm, ...)
+    public enum Target { Quest, Pcvr, SteamFrame }
+    public Target BuildFor = Target.Quest;
+    public string DesktopTools;  // set by the desktop run: S:\tools, or the tools folder
 
     public Pipeline(string root) { Root = root; ToolsDir = Path.Combine(root, "toolchain"); }
 
@@ -47,6 +51,7 @@ public sealed class Pipeline {
     // ---- the whole job: tools, build, then the headset when one is picked
     public bool Run(string iso, string hdPack, string device) {
         try {
+            if (BuildFor != Target.Quest) return RunDesktop(iso, hdPack);
             Progress(2, "Checking the tools");
             if (!Tools()) return false;
             Progress(15, "Reading the disc");
@@ -350,6 +355,607 @@ public sealed class Pipeline {
         return sb.ToString().Trim();
     }
 
+    // ---- the desktop builds: PCVR (Windows, build-win) and Steam Frame standalone (Linux arm64, build-steamframe).
+    // The game is recompiled as for the Quest (build.bat's steps 2 to 4), then built with the desktop tools into
+    // dist\pcvr or dist\steamframe. The tools are the player's tools folder's, fetched into it when missing (each
+    // archive checked by its sha256); a developer's S:\tools is taken as it is when it has them all
+    public string DistDir => Path.Combine(Root, "dist", BuildFor == Target.SteamFrame ? "steamframe" : "pcvr");
+    const string kDevTools = @"S:\tools";
+    string Cmake => Path.Combine(DesktopTools, "cmake", "bin", "cmake.exe");
+    string Llvm => Path.Combine(DesktopTools, "llvm", "bin");
+    string Mingw => Path.Combine(DesktopTools, "llvm-mingw");
+    string Sysroot => Path.Combine(DesktopTools, "steamrt-arm64");
+    string VulkanSdk => Path.Combine(DesktopTools, "vulkan");
+    // the OpenXR SDK: a cmake\ of its own (built from source), or the Khronos release zip's OpenXRConfig.cmake at its top
+    string OpenXrDir => File.Exists(Path.Combine(DesktopTools, "openxr", "cmake", "OpenXRConfig.cmake"))
+        ? Path.Combine(DesktopTools, "openxr", "cmake") : Path.Combine(DesktopTools, "openxr");
+    static readonly string VsInstaller = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft Visual Studio", "Installer");
+    bool UseMingw;  // pcvr without Visual Studio: llvm-mingw's clang and its own runtime
+
+    // where the desktop game keeps its files: SDL's pref path (native/main.cpp ExeDir), textures_hd in it
+    static string PcvrDataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "slimybirch", "blackxr");
+
+    enum Unpack { Zip, ZipStrip, TarStrip, Sysroot, VulkanHeaders }
+    sealed class DesktopTool {
+        public string Name, Dir, Url, Sha256, Size; public Unpack How; public double DiskGb;
+        public Func<string, bool> Present;  // given the tools folder
+    }
+
+    // the archives (update the url and its sha256 together; an empty sha256 is not checked)
+    const string kCmakeUrl = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip";
+    const string kCmakeSha = "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c";
+    const string kNinjaUrl = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip";
+    const string kNinjaSha = "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65";
+    const string kLlvmUrl = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst";
+    const string kLlvmSha = "525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322";
+    const string kMingwUrl = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip";
+    const string kMingwSha = "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158";
+    const string kOpenXrUrl = "https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/download/release-1.1.65/openxr_loader_windows-1.1.65.zip";
+    const string kOpenXrSha = "859d7de35b7a968112db770b09ed8bddeed3cb16fd8ae070643a857676bea6fd";
+    // (a tag's source archive, which GitHub doesn't promise byte for byte: not checked)
+    const string kVulkanHeadersUrl = "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.zip";
+    const string kSteamRtUrl = "https://repo.steampowered.com/steamrt4/images/4.0.20261209.273066/com.valvesoftware.SteamRuntime.Sdk-arm64-steamrt4-sysroot.tar.gz";
+    const string kSteamRtSha = "945cb4a6c6b94d5c56c057c9ba6c4fbca55b201d4437a3d06ab7563c67d1549a";
+
+    List<DesktopTool> DesktopNeeds(Target t) {
+        var list = new List<DesktopTool> {
+            new DesktopTool { Name = "CMake", Dir = "cmake", Url = kCmakeUrl, Sha256 = kCmakeSha, Size = "53 MB", DiskGb = 0.2, How = Unpack.ZipStrip,
+                              Present = d => File.Exists(Path.Combine(d, "cmake", "bin", "cmake.exe")) },
+            new DesktopTool { Name = "Ninja", Dir = "ninja", Url = kNinjaUrl, Sha256 = kNinjaSha, Size = "1 MB", DiskGb = 0.01, How = Unpack.Zip,
+                              Present = d => File.Exists(Path.Combine(d, "ninja", "ninja.exe")) },
+            new DesktopTool { Name = "LLVM (clang, lld)", Dir = "llvm", Url = kLlvmUrl, Sha256 = kLlvmSha, Size = "262 MB", DiskGb = 2.5, How = Unpack.TarStrip,
+                              Present = d => File.Exists(Path.Combine(d, "llvm", "bin", "clang++.exe")) && File.Exists(Path.Combine(d, "llvm", "bin", "llvm-dlltool.exe")) },
+        };
+        if (t == Target.Pcvr) {
+            list.Add(new DesktopTool { Name = "the OpenXR loader", Dir = "openxr", Url = kOpenXrUrl, Sha256 = kOpenXrSha, Size = "30 MB", DiskGb = 0.1, How = Unpack.Zip,
+                                       Present = d => File.Exists(Path.Combine(d, "openxr", "cmake", "OpenXRConfig.cmake")) || File.Exists(Path.Combine(d, "openxr", "OpenXRConfig.cmake")) });
+            // (the headers, and vulkan-1.lib made from them with llvm-dlltool: no Vulkan SDK installer)
+            list.Add(new DesktopTool { Name = "the Vulkan headers", Dir = "vulkan", Url = kVulkanHeadersUrl, Sha256 = "", Size = "3 MB", DiskGb = 0.03, How = Unpack.VulkanHeaders,
+                                       Present = d => File.Exists(Path.Combine(d, "vulkan", "Include", "vulkan", "vulkan.h")) && File.Exists(Path.Combine(d, "vulkan", "Lib", "vulkan-1.lib")) });
+            // Windows' C and C++ libraries: Visual Studio's when it is installed, else llvm-mingw's (its own sysroot)
+            if (!HasVsCpp())
+                list.Add(new DesktopTool { Name = "llvm-mingw (Windows' C and C++ libraries, in place of Visual Studio)", Dir = "llvm-mingw", Url = kMingwUrl, Sha256 = kMingwSha,
+                                           Size = "181 MB", DiskGb = 1.0, How = Unpack.ZipStrip,
+                                           Present = d => File.Exists(Path.Combine(d, "llvm-mingw", "bin", "x86_64-w64-mingw32-clang++.exe")) });
+        } else {
+            list.Add(new DesktopTool { Name = "the Steam Runtime 4 arm64 sysroot", Dir = "steamrt-arm64", Url = kSteamRtUrl, Sha256 = kSteamRtSha, Size = "740 MB", DiskGb = 3.5,
+                                       How = Unpack.Sysroot,
+                                       Present = d => File.Exists(Path.Combine(d, "steamrt-arm64", "usr", "lib", "aarch64-linux-gnu", "libopenxr_loader.so.1")) });
+        }
+        return list;
+    }
+
+    bool RunDesktop(string iso, string hdPack) {
+        Progress(2, "Checking the desktop tools");
+        if (!DesktopTools_()) return false;
+        Progress(15, "Reading the disc");
+        if (!PrepareDisc(iso)) return false;
+        if (!FreshXbe(iso)) return false;
+        if (!Recompile(iso)) return false;
+        if (!(BuildFor == Target.Pcvr ? BuildPcvr() : BuildSteamFrame())) return false;
+        if (!DeployIso(iso)) return false;
+        if (!string.IsNullOrEmpty(hdPack)) {
+            Progress(92, "Converting the HD textures");
+            string map = Path.Combine(Root, "tools", "hd_map.txt");
+            if (HdPack.Convert(hdPack, map, HdOut, 1024, Log, () => Cancel) < 0) return false;
+            // pcvr: straight into the game's own folder on this PC; steam frame: beside the build, BlackXR.sh puts
+            // them in the game's folder on the Frame at its first start
+            string dest = BuildFor == Target.Pcvr ? Path.Combine(PcvrDataDir, "textures_hd") : Path.Combine(DistDir, "textures_hd");
+            Directory.CreateDirectory(dest);
+            foreach (string f in Directory.EnumerateFiles(HdOut, "*.ktx2")) File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), true);
+            Log("HD textures: " + dest + " (turn them on in VR SETTINGS, GRAPHICS, TEXTURES: HD PACK)");
+        }
+        Progress(100, "Built: " + DistDir);
+        Log("Built: " + DistDir);
+        if (CleanupAfter) Cleanup();
+        return true;
+    }
+
+    // the xbe taken again when the disc is newer than it; the same bytes keep the old file (and its time), so a
+    // fresh copy of the same disc doesn't recompile the whole game
+    bool FreshXbe(string iso) {
+        string xbe = Path.Combine(Root, "assets", "default.xbe");
+        if (!File.Exists(xbe) || File.GetLastWriteTimeUtc(xbe) >= File.GetLastWriteTimeUtc(iso)) return true;
+        Progress(18, "Taking the game from the disc");
+        string tmp = Path.Combine(Root, "assets", "default.xbe.new");
+        if (Exec(Python, "-I tools\\xdvdfs.py \"" + iso + "\" default.xbe \"" + tmp + "\"", Root, null, null) != 0 || !File.Exists(tmp)) {
+            Log("Taking default.xbe from the disc failed.");
+            return false;
+        }
+        if (File.ReadAllBytes(tmp).SequenceEqual(File.ReadAllBytes(xbe))) {
+            File.Delete(tmp);
+            return true;
+        }
+        File.Delete(xbe);
+        File.Move(tmp, xbe);
+        Log("A different default.xbe on this disc: the game is recompiled.");
+        return true;
+    }
+
+    // the disc where the desktop game looks (game_files.cpp: any *.iso in ExeDir, SDL's pref path), under its own
+    // name: pcvr straight into %APPDATA%\slimybirch\blackxr; steam frame beside the build, BlackXR.sh copies it on
+    static bool CopyIfNewer(string from, string to) {
+        var a = new FileInfo(from);
+        var b = new FileInfo(to);
+        if (b.Exists && b.Length == a.Length && b.LastWriteTimeUtc >= a.LastWriteTimeUtc) return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(to));
+        File.Copy(from, to, true);
+        File.SetLastWriteTimeUtc(to, a.LastWriteTimeUtc);
+        return true;
+    }
+
+    bool DeployIso(string iso) {
+        string dir = BuildFor == Target.Pcvr ? PcvrDataDir : DistDir;
+        string dest = Path.Combine(dir, Path.GetFileName(iso));
+        Progress(90, "Copying the disc (" + dir + ")");
+        try {
+            Log(CopyIfNewer(iso, dest) ? "Disc: copied to " + dest : "Disc: " + dest + " is up to date.");
+        } catch (Exception e) {
+            Log("Copying the disc to " + dest + " failed: " + e.Message);
+            return false;
+        }
+        return true;
+    }
+
+    // the tools: S:\tools when it has them all, else the tools folder, with what it lacks fetched (asked first)
+    bool DesktopTools_() {
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        var needs = DesktopNeeds(BuildFor);
+        if (Directory.Exists(kDevTools) && needs.All(n => n.Present(kDevTools)) && (BuildFor != Target.Pcvr || HasVsCpp())) {
+            DesktopTools = kDevTools;
+        } else {
+            DesktopTools = Toolchain;
+            Directory.CreateDirectory(Toolchain);
+            var missing = needs.Where(n => !n.Present(Toolchain)).ToList();
+            bool python = FindOnPath("python.exe") == null && !File.Exists(Path.Combine(Toolchain, "python", "python.exe"));
+            bool git = FindOnPath("git.exe") == null && !File.Exists(Path.Combine(Toolchain, "git", "cmd", "git.exe"));
+            if (missing.Count > 0 || python || git) {
+                var lines = missing.Select(n => n.Name + " (" + n.Size + ", " + n.DiskGb.ToString("0.0") + " GB on disk)").ToList();
+                if (python) lines.Add("Python (0.01 GB)");
+                if (git) lines.Add("git (0.05 GB, 0.3 GB on disk)");
+                double gb = missing.Sum(n => n.DiskGb) + (python ? 0.03 : 0) + (git ? 0.3 : 0);
+                string text = "The Builder will download these into\n" + Toolchain + "\n\n- " + string.Join("\n- ", lines) +
+                              "\n\nAbout " + gb.ToString("0.0") + " GB in all, plus about 8 GB for the build itself." +
+                              (CleanupAfter ? "\n\nThey are removed again once the build succeeds." : "") + "\n\nGo ahead?";
+                if (!Ask(text)) { Log("Stopped: the tools weren't downloaded."); return false; }
+            }
+            if (python) {
+                Log("Python: downloading (embeddable)...");
+                if (!FetchZip(kPythonUrl, Path.Combine(Toolchain, "python"), false)) return false;
+                downloaded.Add(Path.Combine(Toolchain, "python"));
+            }
+            if (git) {
+                Log("git: downloading (MinGit)...");
+                if (!FetchZip(kGitUrl, Path.Combine(Toolchain, "git"), false)) return false;
+                downloaded.Add(Path.Combine(Toolchain, "git"));
+            }
+            // llvm before the vulkan headers: its llvm-dlltool makes vulkan-1.lib
+            int i = 0;
+            foreach (var n in missing.OrderBy(n => n.How == Unpack.VulkanHeaders ? 1 : 0)) {
+                if (!FetchTool(n, 3 + 12 * i / missing.Count, 3 + 12 * (i + 1) / missing.Count)) return false;
+                i++;
+            }
+        }
+        UseMingw = BuildFor == Target.Pcvr && !HasVsCpp() && File.Exists(Path.Combine(Mingw, "bin", "x86_64-w64-mingw32-clang++.exe"));
+        Log("Desktop tools: " + DesktopTools + (UseMingw ? " (llvm-mingw: no Visual Studio)" : ""));
+        return true;
+    }
+
+    // one tool: downloaded beside the tools, checked, unpacked into its folder (the bar runs from..to)
+    bool FetchTool(DesktopTool t, int from, int to) {
+        string dest = Path.Combine(Toolchain, t.Dir);
+        string archive = Path.Combine(Toolchain, t.Dir + ".download");
+        Progress(from, "Downloading " + t.Name + " (" + t.Size + ")");
+        Log(t.Name + ": downloading " + t.Url);
+        int mid = from + (to - from) * 3 / 4;
+        if (!Download(t.Url, archive, pc => Progress(from + (mid - from) * pc / 100, "Downloading " + t.Name + " (" + pc + "%)"))) return false;
+        if (t.Sha256.Length > 0) {
+            string sha = Sha256Of(archive);
+            if (!sha.Equals(t.Sha256, StringComparison.OrdinalIgnoreCase)) {
+                Log(t.Name + ": the download's sha256 is " + sha + ", not " + t.Sha256 + ": not used.");
+                File.Delete(archive);
+                return false;
+            }
+        }
+        Progress(mid, "Unpacking " + t.Name);
+        Log(t.Name + ": unpacking into " + dest + "...");
+        downloaded.Add(dest);
+        bool ok;
+        try {
+            switch (t.How) {
+                case Unpack.Zip: ok = UnzipTo(archive, dest, false); break;
+                case Unpack.ZipStrip: ok = UnzipTo(archive, dest, true); break;
+                case Unpack.TarStrip: ok = UntarTo(archive, dest); break;
+                case Unpack.Sysroot: ok = UnpackSysroot(archive, dest); break;
+                default: ok = MakeVulkanSdk(archive, dest); break;
+            }
+        } catch (Exception e) {
+            Log(t.Name + ": unpacking failed: " + e.Message);
+            ok = false;
+        }
+        try { File.Delete(archive); } catch { }
+        if (ok && !t.Present(Toolchain)) { Log(t.Name + ": unpacked, but not where it should be."); ok = false; }
+        Progress(to, ok ? t.Name + " ready" : "Unpacking " + t.Name + " failed");
+        return ok;
+    }
+
+    static string Sha256Of(string file) {
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        using (var f = File.OpenRead(file))
+            return string.Concat(sha.ComputeHash(f).Select(b => b.ToString("x2")));
+    }
+
+    // a zip into dest (strip: its single top folder taken off), as FetchZip does with a file already here
+    static bool UnzipTo(string zip, string dest, bool strip) {
+        string tmp = dest + "-unzip";
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        ZipFile.ExtractToDirectory(zip, tmp);
+        return PlaceUnpacked(tmp, dest, strip);
+    }
+
+    static bool PlaceUnpacked(string tmp, string dest, bool strip) {
+        if (Directory.Exists(dest)) Directory.Delete(dest, true);
+        string[] top = Directory.GetDirectories(tmp);
+        if (strip && top.Length == 1 && Directory.GetFiles(tmp).Length == 0) {
+            Directory.Move(top[0], dest);
+            Directory.Delete(tmp, true);
+        } else {
+            Directory.Move(tmp, dest);
+        }
+        return true;
+    }
+
+    // a .tar.zst / .tar.xz by Windows' own tar (bsdtar, in Windows 10 and 11), its top folder taken off
+    bool UntarTo(string archive, string dest) {
+        string tmp = dest + "-untar";
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        Directory.CreateDirectory(tmp);
+        string tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
+        if (Exec(tar, "-xf \"" + archive + "\" -C \"" + tmp + "\"", Root, null, null, false, null, true) != 0) { Log("tar couldn't unpack " + archive); return false; }
+        return PlaceUnpacked(tmp, dest, true);
+    }
+
+    // the Vulkan headers, and vulkan-1.lib for them: the loader's functions (the prototypes in vulkan_core.h and
+    // vulkan_win32.h) as an import library by llvm-dlltool, the way the Vulkan SDK lays them out (Include, Lib)
+    bool MakeVulkanSdk(string zip, string dest) {
+        string src = dest + "-headers";
+        UnzipTo(zip, src, true);
+        if (Directory.Exists(dest)) Directory.Delete(dest, true);
+        Directory.CreateDirectory(Path.Combine(dest, "Lib"));
+        Directory.Move(Path.Combine(src, "include"), Path.Combine(dest, "Include"));
+        Directory.Delete(src, true);
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var proto = new System.Text.RegularExpressions.Regex(@"VKAPI_ATTR\s+\w+\s+VKAPI_CALL\s+(vk\w+)\s*\(");
+        foreach (string h in new[] { "vulkan_core.h", "vulkan_win32.h" })
+            foreach (System.Text.RegularExpressions.Match m in proto.Matches(File.ReadAllText(Path.Combine(dest, "Include", "vulkan", h))))
+                names.Add(m.Groups[1].Value);
+        string def = Path.Combine(dest, "Lib", "vulkan-1.def");
+        File.WriteAllText(def, "LIBRARY vulkan-1.dll\r\nEXPORTS\r\n" + string.Join("\r\n", names) + "\r\n");
+        string dlltool = Path.Combine(Toolchain, "llvm", "bin", "llvm-dlltool.exe");
+        if (Exec(dlltool, "-m i386:x86-64 -d \"" + def + "\" -l \"" + Path.Combine(dest, "Lib", "vulkan-1.lib") + "\" -D vulkan-1.dll", Root, null, null) != 0) {
+            Log("llvm-dlltool couldn't make vulkan-1.lib.");
+            return false;
+        }
+        return true;
+    }
+
+    // the Steam Runtime's sysroot (a Linux tar.gz) on Windows: files as they are, links to files as copies of them,
+    // links to folders as junctions; names Windows can't hold (a ':', two names but for case) left out, as the build
+    // needs none of them. Then include\ beside usr\: clang takes the GCC it finds through lib\ (a junction to usr\lib)
+    // and looks for the C++ headers at lib\gcc\...\..\..\..\..\include
+    bool UnpackSysroot(string archive, string dest) {
+        if (Directory.Exists(dest)) Directory.Delete(dest, true);
+        Directory.CreateDirectory(dest);
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var links = new List<Tuple<string, string, bool>>();  // name, target, hard
+        int skipped = 0, failed = 0;
+        string Win(string p) => Path.Combine(dest, p.Replace('/', '\\'));
+        bool Ok(string name) {
+            if (name.IndexOfAny("<>:\"|?*\\".ToCharArray()) >= 0 || name.Any(c => c < 32)) return false;
+            if (name.Split('/').Any(part => part.EndsWith(".") || part.EndsWith(" "))) return false;
+            if (seen.TryGetValue(name, out string had) && had != name) return false;
+            seen[name] = name;
+            return true;
+        }
+        using (var f = File.OpenRead(archive))
+        using (var gz = new GZipStream(f, CompressionMode.Decompress)) {
+            foreach (var e in TarEntries(gz)) {
+                string name = TarName(e.Name);
+                if (name.Length == 0) continue;
+                if (!Ok(name)) { skipped++; e.Skip(); continue; }
+                try {
+                    if (e.Type == '5') { Directory.CreateDirectory(Win(name)); e.Skip(); }
+                    else if (e.Type == '0' || e.Type == '\0' || e.Type == '7') {
+                        Directory.CreateDirectory(Path.GetDirectoryName(Win(name)));
+                        using (var o = File.Create(Win(name))) e.CopyTo(o);
+                    } else if (e.Type == '2') { links.Add(Tuple.Create(name, e.Link, false)); e.Skip(); }
+                    else if (e.Type == '1') { links.Add(Tuple.Create(name, TarName(e.Link), true)); e.Skip(); }
+                    else e.Skip();
+                } catch (Exception) { failed++; e.Skip(); }
+                if (Cancel) return false;
+            }
+        }
+        // the links, a few passes for links to links
+        string Resolve(string name, string target, bool hard) {
+            if (hard) return Norm(target);
+            if (target.StartsWith("/")) return Norm(target.TrimStart('/'));
+            int slash = name.LastIndexOf('/');
+            return Norm((slash >= 0 ? name.Substring(0, slash + 1) : "") + target);
+        }
+        var pending = links;
+        for (int pass = 0; pass < 10 && pending.Count > 0; pass++) {
+            var left = new List<Tuple<string, string, bool>>();
+            foreach (var l in pending) {
+                string p = Win(l.Item1);
+                if (File.Exists(p) || Directory.Exists(p)) continue;
+                string t = Resolve(l.Item1, l.Item2, l.Item3);
+                if (t == null || t.StartsWith("..")) { left.Add(l); continue; }
+                string tp = Win(t);
+                try {
+                    Directory.CreateDirectory(Path.GetDirectoryName(p));
+                    if (Directory.Exists(tp)) Junction(tp, p);
+                    else if (File.Exists(tp)) File.Copy(tp, p);
+                    else left.Add(l);
+                } catch (Exception) { failed++; }
+            }
+            if (left.Count == pending.Count) break;
+            pending = left;
+        }
+        if (!Directory.Exists(Path.Combine(dest, "include"))) Junction(Path.Combine(dest, "usr", "include"), Path.Combine(dest, "include"));
+        Log("Sysroot: " + skipped + " names Windows can't hold left out, " + pending.Count + " links to nothing, " + failed + " not written.");
+        return true;
+    }
+
+    // "a/./b/../c" as "a/c"; null when it climbs out
+    static string Norm(string p) {
+        var parts = new List<string>();
+        foreach (string s in p.Split('/')) {
+            if (s.Length == 0 || s == ".") continue;
+            if (s == "..") { if (parts.Count == 0) return null; parts.RemoveAt(parts.Count - 1); } else parts.Add(s);
+        }
+        return string.Join("/", parts);
+    }
+
+    static string TarName(string n) {
+        if (n.StartsWith("./")) n = n.Substring(2);
+        n = n.TrimStart('/');
+        return Norm(n) ?? "";
+    }
+
+    void Junction(string target, string link) {
+        // (mklink /J needs no administrator, unlike a symbolic link)
+        Exec(Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"", Root, null, null, false, null, true);
+    }
+
+    // a tar stream's entries (ustar, with GNU long names and pax paths)
+    sealed class TarEntry {
+        public string Name, Link; public char Type; public long Size; public Stream From; long read;
+        public void CopyTo(Stream o) {
+            var buf = new byte[1 << 16];
+            while (read < Size) {
+                int n = From.Read(buf, 0, (int)Math.Min(buf.Length, Size - read));
+                if (n <= 0) throw new EndOfStreamException();
+                o.Write(buf, 0, n);
+                read += n;
+            }
+            Pad();
+        }
+        public void Skip() { CopyTo(Stream.Null); }
+        bool padded;
+        void Pad() {
+            if (padded) return;
+            padded = true;
+            long pad = (512 - Size % 512) % 512;
+            ReadExactly(From, new byte[pad]);
+        }
+    }
+
+    static void ReadExactly(Stream s, byte[] b) {
+        for (int at = 0; at < b.Length;) {
+            int n = s.Read(b, at, b.Length - at);
+            if (n <= 0) throw new EndOfStreamException();
+            at += n;
+        }
+    }
+
+    static IEnumerable<TarEntry> TarEntries(Stream s) {
+        var h = new byte[512];
+        string longName = null, longLink = null, paxPath = null, paxLink = null;
+        for (;;) {
+            try { ReadExactly(s, h); } catch (EndOfStreamException) { yield break; }
+            if (h.All(b => b == 0)) yield break;
+            string Str(int at, int len) { int end = Array.IndexOf(h, (byte)0, at, len); return Encoding.UTF8.GetString(h, at, (end < 0 ? at + len : end) - at); }
+            long size;
+            if ((h[124] & 0x80) != 0) { size = 0; for (int i = 125; i < 136; i++) size = (size << 8) | h[i]; }
+            else size = Convert.ToInt64(Str(124, 12).Trim(' ', '\0').PadLeft(1, '0'), 8);
+            char type = (char)h[156];
+            string name = Str(0, 100), link = Str(157, 100);
+            if (Str(257, 5) == "ustar") { string prefix = Str(345, 155); if (prefix.Length > 0) name = prefix + "/" + name; }
+            var e = new TarEntry { Name = name, Link = link, Type = type, Size = size, From = s };
+            if (type == 'L' || type == 'K' || type == 'x') {
+                var ms = new MemoryStream();
+                e.CopyTo(ms);
+                string text = Encoding.UTF8.GetString(ms.ToArray());
+                if (type == 'L') longName = text.TrimEnd('\0');
+                else if (type == 'K') longLink = text.TrimEnd('\0');
+                else {
+                    // pax: "<len> key=value\n" records
+                    foreach (string rec in text.Split('\n')) {
+                        int sp = rec.IndexOf(' '), eq = rec.IndexOf('=');
+                        if (sp < 0 || eq < sp) continue;
+                        string key = rec.Substring(sp + 1, eq - sp - 1), value = rec.Substring(eq + 1);
+                        if (key == "path") paxPath = value; else if (key == "linkpath") paxLink = value;
+                    }
+                }
+                continue;
+            }
+            if (type == 'g') { e.Skip(); continue; }
+            e.Name = paxPath ?? longName ?? e.Name;
+            e.Link = paxLink ?? longLink ?? e.Link;
+            longName = longLink = paxPath = paxLink = null;
+            yield return e;
+            e.Skip();  // (whatever the caller left unread; nothing when it read it all)
+        }
+    }
+
+    string Python => FindOnPath("python.exe") ?? Path.Combine(Toolchain, "python", "python.exe");
+
+    // build.bat's [2/5] to [4/5]: the xbe from the disc, the recompiler's symbols, the recompile; skipped while
+    // generated\game is newer than both the xbe and config\game.toml (a recompile touches every partition)
+    bool Recompile(string iso) {
+        string xbe = Path.Combine(Root, "assets", "default.xbe"), toml = Path.Combine(Root, "config", "game.toml");
+        if (!File.Exists(xbe)) {
+            Progress(20, "Taking the game from the disc");
+            Directory.CreateDirectory(Path.Combine(Root, "assets"));
+            if (Exec(Python, "-I tools\\xdvdfs.py \"" + iso + "\" default.xbe assets\\default.xbe", Root, null, null) != 0) { Log("Taking default.xbe from the disc failed."); return false; }
+        }
+        string mapping = Path.Combine(Root, "generated", "game", "x86_func_mapping.cpp");
+        if (File.Exists(mapping) && File.GetLastWriteTimeUtc(mapping) > File.GetLastWriteTimeUtc(xbe) &&
+            File.GetLastWriteTimeUtc(mapping) > File.GetLastWriteTimeUtc(toml)) {
+            Log("The recompiled game is up to date.");
+            return true;
+        }
+        string sdk = new[] { Path.Combine(Root, "sdk"), Path.Combine(Root, "ref", "XboxXBE-Recomp"), Path.Combine(Root, "..", "XboxXBE-Recomp") }
+            .FirstOrDefault(d => File.Exists(Path.Combine(d, "cmake", "XbeRecomp.cmake")));
+        string gitExe = FindOnPath("git.exe") ?? Path.Combine(Toolchain, "git", "cmd", "git.exe");
+        if (sdk == null) {
+            Log("The recompiler's runtime: fetching (git)...");
+            sdk = Path.Combine(Root, "sdk");
+            if (Exec(gitExe, "clone -q https://github.com/TGP482/XboxXBE-Recomp.git sdk", Root, null, null) != 0 ||
+                Exec(gitExe, "-C sdk checkout -q 99078b119b5d5e0d1d6afb1390e29437c0c984c0", Root, null, null) != 0) return false;
+        }
+        string bin = new[] { Path.Combine(Root, "tools", "bin"), Path.Combine(Root, "out", "build", "android-tools") }
+            .FirstOrDefault(d => File.Exists(Path.Combine(d, "xbe_recomp.exe")) && File.Exists(Path.Combine(d, "xbe_symbols.exe")));
+        if (bin == null) { Log("No recompiler (tools\\bin or out\\build\\android-tools): use a release, or build the Quest APK once."); return false; }
+        if (!File.ReadAllLines(toml).Any(l => l.StartsWith("[symbols]"))) {
+            Progress(30, "Finding the game's library functions");
+            if (Exec(Path.Combine(bin, "xbe_symbols.exe"), "assets\\default.xbe \"" + Path.Combine(sdk, "xdk") + "\" --out config\\game.toml", Root, null, null) != 0) return false;
+        }
+        Progress(38, "Recompiling the game");
+        if (Exec(Path.Combine(bin, "xbe_recomp.exe"), "config\\game.toml --xdk \"" + Path.Combine(sdk, "xdk") + "\"", Root, null, null, false, null, true) != 0) {
+            Log("The recompile failed.");
+            return false;
+        }
+        return true;
+    }
+
+    Dictionary<string, string> DesktopEnv() {
+        string t = DesktopTools;
+        var path = new List<string>();
+        if (UseMingw) path.Add(Path.Combine(Mingw, "bin"));
+        path.AddRange(new[] { Path.Combine(t, "cmake", "bin"), Path.Combine(t, "ninja"), Llvm, VsInstaller });
+        if (File.Exists(Path.Combine(Toolchain, "python", "python.exe"))) path.Add(Path.Combine(Toolchain, "python"));
+        if (File.Exists(Path.Combine(Toolchain, "git", "cmd", "git.exe"))) path.Add(Path.Combine(Toolchain, "git", "cmd"));
+        return new Dictionary<string, string> {
+            // (vswhere on PATH: clang finds Visual Studio's headers and libraries through it)
+            ["PATH"] = string.Join(";", path) + ";" + Environment.GetEnvironmentVariable("PATH"),
+            ["VULKAN_SDK"] = VulkanSdk,
+            ["OpenXR_DIR"] = OpenXrDir,
+            ["STEAMRT_ARM64_SYSROOT"] = Sysroot,
+        };
+    }
+
+    // configured once (the cache keeps its choices; a changed flag would rebuild every partition), then built
+    bool CmakeBuild(string dir, string configure, string what) {
+        var env = DesktopEnv();
+        string build = Path.Combine(Root, dir);
+        string generated = Path.Combine(Root, "generated", "game").Replace('\\', '/');
+        string xbe = Path.Combine(Root, "assets", "default.xbe").Replace('\\', '/');
+        if (!File.Exists(Path.Combine(build, "CMakeCache.txt"))) {
+            Progress(40, "Configuring " + what);
+            if (Exec(Cmake, "-S . -B " + dir + " -G Ninja -DCMAKE_BUILD_TYPE=Release " + configure +
+                            " \"-DXBE_GENERATED=" + generated + "\" \"-DXBE_IMAGE=" + xbe + "\"", Root, env, null) != 0) {
+                Log("Configuring " + what + " failed.");
+                return false;
+            }
+        }
+        Progress(45, "Building " + what + " (the first time: 30 to 90 minutes)");
+        var step = new System.Text.RegularExpressions.Regex(@"^\[(\d+)/(\d+)\]");
+        int last = -1;
+        int code = Exec(Cmake, "--build " + dir + " -j", Root, env, null, false, null, false, line => {
+            var m = step.Match(line);
+            if (!m.Success) return;
+            int pc = 45 + 45 * int.Parse(m.Groups[1].Value) / Math.Max(1, int.Parse(m.Groups[2].Value));
+            if (pc != last) { last = pc; Progress(pc, "Building " + what + " (" + m.Value + ")"); }
+        });
+        if (code != 0) { Log("The build failed: the lines above say why."); return false; }
+        return true;
+    }
+
+    static void FreshDir(string d) {
+        if (Directory.Exists(d)) Directory.Delete(d, true);
+        Directory.CreateDirectory(d);
+    }
+
+    static string Slash(string p) => p.Replace('\\', '/');
+
+    bool BuildPcvr() {
+        string compilers = UseMingw
+            ? "\"-DCMAKE_C_COMPILER=" + Slash(Path.Combine(Mingw, "bin", "x86_64-w64-mingw32-clang.exe")) + "\" \"-DCMAKE_CXX_COMPILER=" + Slash(Path.Combine(Mingw, "bin", "x86_64-w64-mingw32-clang++.exe")) + "\""
+            : "\"-DCMAKE_C_COMPILER=" + Slash(Path.Combine(Llvm, "clang.exe")) + "\" \"-DCMAKE_CXX_COMPILER=" + Slash(Path.Combine(Llvm, "clang++.exe")) + "\"";
+        if (!CmakeBuild("build-win", compilers + " -DBUILD_TARGET=pcvr", "PCVR")) return false;
+        string build = Path.Combine(Root, "build-win");
+        string exe = Path.Combine(build, "BlackXR.exe");
+        if (!File.Exists(exe)) { Log("No BlackXR.exe was built."); return false; }
+        FreshDir(DistDir);
+        File.Copy(exe, Path.Combine(DistDir, "BlackXR.exe"));
+        foreach (string dll in Directory.EnumerateFiles(build, "*.dll")) File.Copy(dll, Path.Combine(DistDir, Path.GetFileName(dll)));
+        // the release zip's loader is a dll (a source-built one is linked in)
+        string oxr = Path.Combine(DesktopTools, "openxr", "x64", "bin", "openxr_loader.dll");
+        if (File.Exists(oxr)) File.Copy(oxr, Path.Combine(DistDir, "openxr_loader.dll"), true);
+        if (UseMingw) {
+            // llvm-mingw's c++ runtime (libc++, libunwind, winpthreads) beside the exe
+            string rt = Path.Combine(Mingw, "x86_64-w64-mingw32", "bin");
+            if (Directory.Exists(rt)) foreach (string dll in Directory.EnumerateFiles(rt, "*.dll")) File.Copy(dll, Path.Combine(DistDir, Path.GetFileName(dll)), true);
+        } else {
+            // Visual Studio's C++ runtime beside the exe (app-local), so the player needs no redistributable installed
+            var sb = new StringBuilder();
+            Exec(Path.Combine(VsInstaller, "vswhere.exe"), "-latest -products * -property installationPath", Root, null, null, false, sb, true);
+            string redist = Path.Combine(sb.ToString().Trim(), "VC", "Redist", "MSVC");
+            string crt = Directory.Exists(redist)
+                ? Directory.EnumerateDirectories(redist).OrderByDescending(d => d)
+                      .SelectMany(d => Directory.Exists(Path.Combine(d, "x64")) ? Directory.EnumerateDirectories(Path.Combine(d, "x64"), "Microsoft.VC*.CRT") : Enumerable.Empty<string>())
+                      .FirstOrDefault()
+                : null;
+            if (crt != null) foreach (string dll in Directory.EnumerateFiles(crt, "*.dll")) File.Copy(dll, Path.Combine(DistDir, Path.GetFileName(dll)), true);
+            else Log("Visual Studio's C++ runtime wasn't found to copy: the player needs the VC++ redistributable.");
+        }
+        Log("PCVR: " + Path.Combine(DistDir, "BlackXR.exe"));
+        return true;
+    }
+
+    bool BuildSteamFrame() {
+        string compilers = "\"-DCMAKE_C_COMPILER=" + Slash(Path.Combine(Llvm, "clang.exe")) + "\" \"-DCMAKE_CXX_COMPILER=" + Slash(Path.Combine(Llvm, "clang++.exe")) + "\"";
+        if (!CmakeBuild("build-steamframe", "\"-DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-linux.cmake\" " + compilers + " -DBUILD_TARGET=steamframe", "Steam Frame")) return false;
+        string build = Path.Combine(Root, "build-steamframe");
+        string bin = Path.Combine(build, "BlackXR");
+        if (!File.Exists(bin)) { Log("No BlackXR was built."); return false; }
+        // (the disc copied there before is kept: 1.7 GB not copied again)
+        Directory.CreateDirectory(DistDir);
+        foreach (string f in Directory.EnumerateFiles(DistDir).Where(f => !f.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))) File.Delete(f);
+        foreach (string d in Directory.EnumerateDirectories(DistDir)) Directory.Delete(d, true);
+        File.Copy(bin, Path.Combine(DistDir, "BlackXR"));
+        // sdl built here, by its soname (libSDL3.so.0) as well as its full name
+        foreach (string so in Directory.EnumerateFiles(build, "libSDL3.so*")) File.Copy(so, Path.Combine(DistDir, Path.GetFileName(so)), true);
+        string full = Directory.EnumerateFiles(build, "libSDL3.so.0.*").FirstOrDefault();
+        if (full != null) File.Copy(full, Path.Combine(DistDir, "libSDL3.so.0"), true);
+        // the openxr loader from the sysroot (glibc, libstdc++, zlib and the vulkan loader are the Steam Runtime's own)
+        string lib = Path.Combine(Sysroot, "usr", "lib", "aarch64-linux-gnu");
+        File.Copy(Path.Combine(lib, "libopenxr_loader.so.1"), Path.Combine(DistDir, "libopenxr_loader.so.1"), true);
+        // the launcher: these libraries beside it first (windows keeps no exec bit: it sets it), and the disc and the
+        // HD textures put where the game looks for them (SDL's pref path: $XDG_DATA_HOME or ~/.local/share,
+        // slimybirch/blackxr), each only when missing there or newer (cp -u)
+        File.WriteAllText(Path.Combine(DistDir, "BlackXR.sh"),
+            "#!/bin/sh\nhere=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nchmod +x \"$here/BlackXR\" 2>/dev/null\n" +
+            "data=\"${XDG_DATA_HOME:-$HOME/.local/share}/slimybirch/blackxr\"\nmkdir -p \"$data\"\n" +
+            "for f in \"$here\"/*.iso; do\n  [ -f \"$f\" ] && cp -u \"$f\" \"$data/\"\ndone\n" +
+            "if [ -d \"$here/textures_hd\" ]; then\n" +
+            "  mkdir -p \"$data/textures_hd\" && cp -u \"$here\"/textures_hd/*.ktx2 \"$data/textures_hd/\" 2>/dev/null\nfi\n" +
+            "export LD_LIBRARY_PATH=\"$here${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\nexec \"$here/BlackXR\" \"$@\"\n", new UTF8Encoding(false));
+        Log("Steam Frame: " + DistDir + " (start it with BlackXR.sh)");
+        return true;
+    }
+
     // ---- helpers
     Dictionary<string, string> JavaEnv() {
         var env = new Dictionary<string, string>();
@@ -367,13 +973,14 @@ public sealed class Pipeline {
         return null;
     }
 
-    bool Download(string url, string file) {
+    bool Download(string url, string file, Action<int> percent = null) {
         try {
             using (var wc = new WebClient()) {
                 wc.Headers.Add("User-Agent", "BlackQuestBuilder");
                 int last = -1;
                 wc.DownloadProgressChanged += (s, e) => {
                     if (e.ProgressPercentage / 10 != last) { last = e.ProgressPercentage / 10; Log("  " + e.ProgressPercentage + "%"); }
+                    percent?.Invoke(e.ProgressPercentage);
                     if (Cancel) wc.CancelAsync();
                 };
                 var done = new ManualResetEvent(false);

@@ -1,7 +1,10 @@
 // The game on Android: its files or a disc image (.iso) in the Black folder on the phone's storage or on an SD card
 // (all files access granted) or in the app's own assets folder. The xbe must be the one this build was recompiled from; the Europe xbe
 // is turned into the US one by src/common/europe.patch, linked into the library.
+#ifdef __ANDROID__
 #include <jni.h>
+#endif
+#include <cstdlib>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
@@ -20,6 +23,17 @@
 extern const char kImageSha1[];  // the xbe recompiled into this library, written by CMake
 
 // src/common/europe.patch, EUROPE_PATCH as CMake names it
+#ifdef _WIN32
+// (coff: no .rodata or .previous)
+__asm__(".section .rdata,\"dr\"\n"
+        ".global kEuropePatch\n"
+        ".global kEuropePatchEnd\n"
+        ".balign 16\n"
+        "kEuropePatch:\n"
+        ".incbin \"" EUROPE_PATCH "\"\n"
+        "kEuropePatchEnd:\n"
+        ".text\n");
+#else
 __asm__(".section .rodata\n"
         ".global kEuropePatch\n"
         ".global kEuropePatchEnd\n"
@@ -28,6 +42,7 @@ __asm__(".section .rodata\n"
         ".incbin \"" EUROPE_PATCH "\"\n"
         "kEuropePatchEnd:\n"
         ".previous\n");
+#endif
 extern "C" const uint8_t kEuropePatch[];
 extern "C" const uint8_t kEuropePatchEnd[];
 
@@ -37,6 +52,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
+#ifdef __ANDROID__
 // the shared storage's folder for the game, readable with all files access: the files or the image in it, or in its
 // assets folder
 constexpr const char* kShared = "/storage/emulated/0/Black";
@@ -100,6 +116,33 @@ std::vector<fs::path> AssetFolders() {
     out.push_back(ExeDir() / "assets");
     return out;
 }
+#else
+// desktop: BLACK_ISO (an image or a folder), beside the exe, the working dir, then the pref dir
+constexpr const char* kShared = "the game's folder";
+std::vector<fs::path> RemovableFolders() { return {}; }
+
+std::vector<fs::path> AssetFolders() {
+    std::vector<fs::path> out;
+    if (const char* iso = std::getenv("BLACK_ISO"); iso && *iso) {
+        fs::path p(iso);
+        std::error_code ec;
+        out.push_back(fs::is_directory(p, ec) ? p : p.parent_path());
+    }
+    if (const char* base = SDL_GetBasePath()) {
+        out.push_back(fs::path(base));
+        out.push_back(fs::path(base) / "assets");
+    }
+    std::error_code ec;
+    fs::path cwd = fs::current_path(ec);
+    if (!ec) {
+        out.push_back(cwd);
+        out.push_back(cwd / "assets");
+    }
+    out.push_back(ExeDir());
+    out.push_back(ExeDir() / "assets");
+    return out;
+}
+#endif
 
 std::string Sha1(const std::vector<uint8_t>& data) {
     alignas(8) uint8_t ctx[128];

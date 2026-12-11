@@ -4,10 +4,15 @@
 // (sdl's thread) and the watch thread, which reads the runtime's events while the game is paused and draws nothing.
 #include "xr.h"
 
+#ifdef __ANDROID__
 #include <jni.h>
+#endif
 #include <vulkan/vulkan.h>
 
+// desktop: vulkan_enable2 needs no window-system platform, so none is defined there
+#ifdef __ANDROID__
 #define XR_USE_PLATFORM_ANDROID
+#endif
 #define XR_USE_GRAPHICS_API_VULKAN
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
@@ -239,6 +244,42 @@ bool CreateActions() {
     sb.countSuggestedBindings = uint32_t(b.size());
     sb.suggestedBindings = b.data();
     XR_OK(xrSuggestInteractionProfileBindings(g_instance, &sb));
+    // pcvr / steam frame: the index and simple profiles too, only their own paths; a runtime that refuses one keeps
+    // the touch bindings (steamvr remaps touch for other controllers anyway)
+    const std::pair<XrAction, const char*> index[] = {
+        {g_stick, "/user/hand/left/input/thumbstick"},          {g_stick, "/user/hand/right/input/thumbstick"},
+        {g_trigger, "/user/hand/left/input/trigger/value"},     {g_trigger, "/user/hand/right/input/trigger/value"},
+        {g_grip, "/user/hand/left/input/squeeze/value"},        {g_grip, "/user/hand/right/input/squeeze/value"},
+        {g_thumb, "/user/hand/left/input/thumbstick/click"},    {g_thumb, "/user/hand/right/input/thumbstick/click"},
+        {g_a, "/user/hand/right/input/a/click"},                {g_b, "/user/hand/right/input/b/click"},
+        {g_x, "/user/hand/left/input/a/click"},                 {g_y, "/user/hand/left/input/b/click"},
+        {g_menu, "/user/hand/left/input/system/click"},
+        {g_thumb_touch, "/user/hand/left/input/thumbstick/touch"}, {g_thumb_touch, "/user/hand/right/input/thumbstick/touch"},
+        {g_thumb_touch, "/user/hand/left/input/a/touch"},          {g_thumb_touch, "/user/hand/right/input/a/touch"},
+        {g_trigger_touch, "/user/hand/left/input/trigger/touch"},  {g_trigger_touch, "/user/hand/right/input/trigger/touch"},
+        {g_pose, "/user/hand/left/input/grip/pose"},            {g_pose, "/user/hand/right/input/grip/pose"},
+        {g_aim, "/user/hand/left/input/aim/pose"},              {g_aim, "/user/hand/right/input/aim/pose"},
+        {g_haptic, "/user/hand/left/output/haptic"},            {g_haptic, "/user/hand/right/output/haptic"},
+    };
+    const std::pair<XrAction, const char*> simple[] = {
+        {g_trigger, "/user/hand/left/input/select/click"},  {g_trigger, "/user/hand/right/input/select/click"},
+        {g_menu, "/user/hand/left/input/menu/click"},
+        {g_pose, "/user/hand/left/input/grip/pose"},        {g_pose, "/user/hand/right/input/grip/pose"},
+        {g_aim, "/user/hand/left/input/aim/pose"},          {g_aim, "/user/hand/right/input/aim/pose"},
+        {g_haptic, "/user/hand/left/output/haptic"},        {g_haptic, "/user/hand/right/output/haptic"},
+    };
+    auto suggest = [&](const char* profile, const auto& list) {
+        std::vector<XrActionSuggestedBinding> v;
+        for (const auto& [action, path] : list) v.push_back({action, Path(path)});
+        XrInteractionProfileSuggestedBinding s{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        s.interactionProfile = Path(profile);
+        s.countSuggestedBindings = uint32_t(v.size());
+        s.suggestedBindings = v.data();
+        XrResult r = xrSuggestInteractionProfileBindings(g_instance, &s);
+        if (XR_FAILED(r)) LOGR("xr: %s not taken (%d)", profile, int(r));
+    };
+    suggest("/interaction_profiles/valve/index_controller", index);
+    suggest("/interaction_profiles/khr/simple_controller", simple);
     XrSessionActionSetsAttachInfo ai{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     ai.countActionSets = 1;
     ai.actionSets = &g_set;
@@ -418,6 +459,7 @@ void PollEvents() {
 }  // namespace
 
 bool Init() {
+#ifdef __ANDROID__
     JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
     jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
     if (!env || !activity) {
@@ -450,6 +492,13 @@ bool Init() {
     // (and the display's refresh rate, when the runtime offers it: VR SETTINGS)
     const char* exts[3] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
     uint32_t ext_count = 2;
+    const void* next = &ai;
+#else
+    // desktop: the system loader needs no init and the instance no activity
+    const char* exts[2] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    uint32_t ext_count = 1;
+    const void* next = nullptr;
+#endif
     {
         uint32_t n = 0;
         xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr);
@@ -459,7 +508,7 @@ bool Init() {
             if (!std::strcmp(p.extensionName, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME))
                 exts[ext_count++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME, g_refresh_ext = true;
     }
-    XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO, &ai};
+    XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO, next};
     std::strcpy(ci.applicationInfo.applicationName, "Black XR");
     ci.applicationInfo.applicationVersion = 1;
     std::strcpy(ci.applicationInfo.engineName, "XboxXBE-Recomp");

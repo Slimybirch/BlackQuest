@@ -18,7 +18,11 @@ public sealed class MainForm : Form {
     readonly Pipeline pipe;
     readonly TextBox iso = new TextBox(), hd = new TextBox(), wifi = new TextBox(), log = new TextBox(), tools = new TextBox();
     readonly CheckBox cleanup = new CheckBox();
-    readonly ComboBox device = new ComboBox();
+    readonly ComboBox device = new ComboBox(), target = new ComboBox();
+    // the build's target, as the picker lists them (and as settings keeps them)
+    static readonly string[] TargetNames = { "Quest APK (installed on the headset)", "PCVR (Windows): BlackXR.exe in dist\\pcvr",
+                                             "Steam Frame standalone (Linux ARM64): dist\\steamframe" };
+    static readonly string[] TargetKeys = { "quest", "pcvr", "steamframe" };
     readonly Button go = new Button(), installOnly = new Button(), updateBtn = new Button();
     readonly Label updateLine = new Label();
     Release update;
@@ -66,6 +70,16 @@ public sealed class MainForm : Form {
         updRow.Controls.Add(updateLine);
         updRow.Controls.Add(updateBtn);
         root.Controls.Add(updRow);
+
+        root.Controls.Add(Section("BUILD FOR", "The Quest's APK, or a desktop build: PCVR on Windows, or the Steam Frame's standalone Linux."));
+        Style(target);
+        target.DropDownStyle = ComboBoxStyle.DropDownList;
+        target.Width = 560;
+        target.Margin = new Padding(3, 2, 3, 8);
+        target.Items.AddRange(TargetNames);
+        target.SelectedIndex = Math.Max(0, Array.IndexOf(TargetKeys, settings.Target));
+        target.SelectedIndexChanged += (s, e) => UpdateGo();
+        root.Controls.Add(target);
 
         root.Controls.Add(Section("1   GAME DISC", "Your Black disc image (USA, .iso)."));
         root.Controls.Add(PathRow(iso, settings.Iso, () => {
@@ -260,12 +274,22 @@ public sealed class MainForm : Form {
         foreach (var d in devices) device.Items.Add(d.Value);
         int pick = devices.FindIndex(d => d.Key == settings.Device);
         device.SelectedIndex = pick >= 0 ? pick + 1 : devices.Count > 0 ? 1 : 0;
-        go.Text = device.SelectedIndex > 0 ? "BUILD && INSTALL" : "BUILD";
+        UpdateGo();
         device.SelectedIndexChanged -= DeviceChanged;
         device.SelectedIndexChanged += DeviceChanged;
     }
 
-    void DeviceChanged(object s, EventArgs e) => go.Text = device.SelectedIndex > 0 ? "BUILD && INSTALL" : "BUILD";
+    void DeviceChanged(object s, EventArgs e) => UpdateGo();
+
+    Pipeline.Target Chosen() => (Pipeline.Target)Math.Max(0, target.SelectedIndex);
+
+    // a desktop build installs nothing: no headset, no install-only
+    void UpdateGo() {
+        bool quest = Chosen() == Pipeline.Target.Quest;
+        go.Text = quest && device.SelectedIndex > 0 ? "BUILD && INSTALL" : "BUILD";
+        installOnly.Enabled = quest && (worker == null || !worker.IsAlive);
+        device.Enabled = wifi.Enabled = quest;
+    }
 
     void ConnectWifi() {
         string address = wifi.Text.Trim();
@@ -334,7 +358,9 @@ public sealed class MainForm : Form {
 
     void Start(bool installOnlyRun) {
         if (worker != null && worker.IsAlive) return;
-        string serial = device.SelectedIndex > 0 ? devices[device.SelectedIndex - 1].Key : null;
+        var buildFor = Chosen();
+        string serial = buildFor == Pipeline.Target.Quest && device.SelectedIndex > 0 ? devices[device.SelectedIndex - 1].Key : null;
+        if (installOnlyRun && buildFor != Pipeline.Target.Quest) return;
         if (installOnlyRun && serial == null) { MessageBox.Show(this, "Pick a headset first.", "Install"); return; }
         if (!installOnlyRun && !File.Exists(iso.Text)) { MessageBox.Show(this, "Pick your Black disc image (.iso) first.", "Game disc"); return; }
         Save();
@@ -347,13 +373,16 @@ public sealed class MainForm : Form {
         pipe.JdkOverride = settings.Jdk;
         pipe.SdkOverride = settings.Sdk;
         pipe.CleanupAfter = cleanup.Checked;
+        pipe.BuildFor = buildFor;
         pipe.Ask = question => (bool)Invoke((Func<bool>)(() =>
             MessageBox.Show(this, question, "Black XR Builder", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes));
         worker = new Thread(() => {
             bool ok = installOnlyRun ? pipe.Install(serial, isoPath, hdPath.Length > 0) : pipe.Run(isoPath, hdPath, serial);
             BeginInvoke((Action)(() => {
-                go.Enabled = installOnly.Enabled = true;
+                go.Enabled = true;
+                UpdateGo();
                 if (!ok) stage.Text = "Stopped: see the log.";
+                else if (buildFor != Pipeline.Target.Quest) MessageBox.Show(this, "Built into " + pipe.DistDir + ".", "Done");
                 else if (serial != null) MessageBox.Show(this, "Black XR is on your headset.\nFind it in the Library under Unknown Sources.", "Done");
             }));
         }) { IsBackground = true };
@@ -366,6 +395,7 @@ public sealed class MainForm : Form {
         settings.Wifi = wifi.Text;
         settings.Tools = tools.Text;
         settings.Cleanup = cleanup.Checked;
+        settings.Target = TargetKeys[Math.Max(0, target.SelectedIndex)];
         if (device.SelectedIndex > 0 && device.SelectedIndex - 1 < devices.Count) settings.Device = devices[device.SelectedIndex - 1].Key;
         settings.Save();
     }

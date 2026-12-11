@@ -2,8 +2,10 @@
 // by app::kGame (src/common/game_info.cpp)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#ifdef __ANDROID__
 #include <android/log.h>
 #include <sys/system_properties.h>
+#endif
 #include <unistd.h>
 
 #include <algorithm>
@@ -33,6 +35,13 @@
 #include "kernel/kernel.h"
 #include "xr.h"
 
+#ifndef __ANDROID__
+namespace host {
+void CheckForUpdates();
+bool StartupCheck();
+}  // namespace host
+#endif
+
 namespace {
 
 SDL_Window* g_window = nullptr;
@@ -47,6 +56,7 @@ std::string Utf8(const wchar_t* w) {
     return s;
 }
 
+#ifdef __ANDROID__
 // the log's lines to logcat as well: stderr is read on a thread of its own
 void LogToLogcat() {
     int fds[2];
@@ -69,6 +79,9 @@ std::string Property(const char* name) {
     __system_property_get(name, v);
     return v;
 }
+#else
+void LogToLogcat() {}  // desktop: stderr is the console already
+#endif
 
 void SetForeground(bool on) {
     {
@@ -218,9 +231,14 @@ void LogSystem() {
     std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
     LOGR("%ls (%s), %s, build %s", kGame.title, IMAGE_XBE, date, BLACK_COMMIT);
     LOGR("Path: %s", ExeDir().c_str());
+#ifdef __ANDROID__
     LOGR("Device: %s %s, Android %s (API %d)", Property("ro.product.manufacturer").c_str(),
          Property("ro.product.model").c_str(), Property("ro.build.version.release").c_str(), SDL_GetAndroidSDKVersion());
     LOGR("CPU: %s (%d threads)", Property("ro.soc.model").c_str(), SDL_GetNumLogicalCPUCores());
+#else
+    LOGR("Device: %s, %s", SDL_GetPlatform(), BLACK_TARGET);
+    LOGR("CPU: %d threads", SDL_GetNumLogicalCPUCores());
+#endif
     LOGR("RAM: %.1f GB", SDL_GetSystemRAM() / 1024.0);
     Mode desk = Desktop();
     LOGR("Display: %ux%u, %.0f Hz", desk.width, desk.height, RefreshRate());
@@ -251,10 +269,20 @@ float RenderScale(uint32_t guest_height) {
 // app-specific external storage: the player can reach the logs, saves and settings over USB
 std::filesystem::path ExeDir() {
     static const std::filesystem::path dir = [] {
+#ifdef __ANDROID__
         const char* p = nullptr;
         if (SDL_GetAndroidExternalStorageState() & SDL_ANDROID_EXTERNAL_STORAGE_WRITE) p = SDL_GetAndroidExternalStoragePath();
         if (!p) p = SDL_GetAndroidInternalStoragePath();
         return std::filesystem::path(p ? p : ".");
+#else
+        // desktop: the user's pref dir (%APPDATA%\slimybirch\blackxr, ~/.local/share/slimybirch/blackxr)
+        char* p = SDL_GetPrefPath("slimybirch", "blackxr");
+        std::filesystem::path dir(p ? p : ".");
+        SDL_free(p);
+        std::error_code ec;
+        std::filesystem::create_directories(dir / "SaveData", ec);
+        return dir;
+#endif
     }();
     return dir;
 }
@@ -348,7 +376,11 @@ int main(int, char**) {
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO | SDL_INIT_SENSOR)) {
+#ifdef __ANDROID__
         __android_log_print(ANDROID_LOG_ERROR, "BLACK", "SDL_Init: %s", SDL_GetError());
+#else
+        SDL_Log("SDL_Init: %s", SDL_GetError());
+#endif
         return 1;
     }
     {
@@ -385,6 +417,9 @@ int main(int, char**) {
                                  "The game failed to start, see the log in the logs folder.", g_window);
         return 1;
     }
+#ifndef __ANDROID__
+    if (host::StartupCheck()) host::CheckForUpdates();  // android's activity asks at its own start
+#endif
 
     for (;;) {
         SDL_Event e;

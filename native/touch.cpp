@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <strings.h>  // strcasecmp (posix declares it here)
 #include <filesystem>
 #include <fstream>
 #include <iterator>

@@ -136,7 +136,7 @@ static class Program {
 
 // the choices kept between runs, in %LOCALAPPDATA%\BlackQuest\builder.txt (key=value)
 public sealed class Settings {
-    public string Iso = "", HdPack = "", Wifi = "", Device = "", Tools = "", Jdk = "", Sdk = "";
+    public string Iso = "", HdPack = "", Wifi = "", Device = "", Tools = "", Jdk = "", Sdk = "", Target = "quest";
     public bool Cleanup;
     static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BlackQuest", "builder.txt");
 
@@ -155,8 +155,9 @@ public sealed class Settings {
             kv.TryGetValue("tools", out s.Tools);
             kv.TryGetValue("jdk", out s.Jdk);
             kv.TryGetValue("sdk", out s.Sdk);
+            kv.TryGetValue("target", out s.Target);
             s.Cleanup = kv.TryGetValue("cleanup", out string c) && c == "1";
-            s.Tools = s.Tools ?? ""; s.Jdk = s.Jdk ?? ""; s.Sdk = s.Sdk ?? "";
+            s.Tools = s.Tools ?? ""; s.Jdk = s.Jdk ?? ""; s.Sdk = s.Sdk ?? ""; s.Target = s.Target ?? "quest";
         } catch { }
         return s;
     }
@@ -165,7 +166,7 @@ public sealed class Settings {
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
             File.WriteAllLines(FilePath, new[] { "iso=" + Iso, "hd=" + HdPack, "wifi=" + Wifi, "device=" + Device, "tools=" + Tools,
-                                                 "jdk=" + Jdk, "sdk=" + Sdk, "cleanup=" + (Cleanup ? "1" : "0") });
+                                                 "jdk=" + Jdk, "sdk=" + Sdk, "cleanup=" + (Cleanup ? "1" : "0"), "target=" + Target });
         } catch { }
     }
 }

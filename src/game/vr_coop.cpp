@@ -3,12 +3,17 @@
 // the headset's messaging, pasted by the others). Join: PASTE, or typed on a number pad, or a game found on this
 // network. Every player's name listed, the host marked. A name is picked on a letter pad (no text keyboard in VR).
 // The internet address is asked of api.ipify.org (plain HTTP, its one line) when hosting starts, and only then
+#ifdef _WIN32
+#include "bsd_net.h"
+#else
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <netdb.h>
 #include <net/if.h>
 #include <sys/socket.h>
 #include <unistd.h>
+inline int CloseSocket(int s) { return ::close(s); }
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -72,7 +77,7 @@ void AskPublicAddress() {
                         if ((c >= '0' && c <= '9') || c == '.') ip += c;
                 }
             }
-            if (s >= 0) ::close(s);
+            if (s >= 0) CloseSocket(s);
             freeaddrinfo(found);
         }
         LOGR("coop: internet address %s", ip.empty() ? "not found" : ip.c_str());

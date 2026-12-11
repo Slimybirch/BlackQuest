@@ -1,7 +1,9 @@
 #pragma once
 // included before every host source by CMake: the SDK's kernel/memory.cpp calls ftruncate, which glibc's headers bring
 // along and bionic's do not
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 // memfd_create is in bionic from Android 11 (API 30); Android 10's kernels have the call, so a build for API 29 makes
 // it itself, for the guest memory kernel/memory.cpp maps twice

@@ -117,6 +117,26 @@ your PC.
 Your APK is signed with your PC's own Android key (`%USERPROFILE%\.android\debug.keystore`): later builds from the
 same PC install over it and keep your settings and saves. A build from another PC must be uninstalled first.
 
+### PCVR (Windows) and Steam Frame (Linux ARM64)
+
+The Builder's **BUILD FOR** list has three targets: **Quest APK (installed on the headset)**, **PCVR (Windows):
+BlackXR.exe in dist\pcvr** and **Steam Frame standalone (Linux ARM64): dist\steamframe**. Pick one, choose your
+disc image and press the build button. For the desktop targets the Builder asks first, then downloads what is
+missing into `Tools\` (or the tools folder you chose), checking each download's hash:
+
+- CMake, Ninja and LLVM (clang, lld);
+- PCVR: the OpenXR loader, the Vulkan headers, and, if Visual Studio's C++ tools aren't installed, **llvm-mingw**
+  for Windows' C and C++ libraries;
+- Steam Frame: the Steam Runtime 4 arm64 sysroot (about 740 MB).
+
+| Target | Output | Run it |
+| --- | --- | --- |
+| PCVR | `dist\pcvr\BlackXR.exe` with `SDL3.dll` and the C++ runtime DLLs (the OpenXR loader is linked in). Your disc is copied to `%APPDATA%\slimybirch\blackxr\` (settings, saves and `textures_hd` live there too). | Start your OpenXR runtime (such as SteamVR), then run `BlackXR.exe`. |
+| Steam Frame | `dist\steamframe\` with `BlackXR`, `BlackXR.sh`, `libSDL3.so*`, `libopenxr_loader.so.1` and your `.iso`. | Copy the folder to the Steam Frame and run `BlackXR.sh` (add it to Steam as a non-Steam game). |
+
+Requirements: Windows 10 1803 or newer, .NET Framework 4.8, your own legal *Black* Xbox `.iso`, and for PCVR an
+active OpenXR runtime. `dist\` holds code recompiled from your disc: keep it to yourself.
+
 ### Updating
 
 When a new release is out, the headset says so at launch (it checks over Wi-Fi) with how long the update takes.

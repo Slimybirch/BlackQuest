@@ -1,6 +1,8 @@
 #include <string>
 #include <mutex>
+#ifdef __ANDROID__
 #include <jni.h>
+#endif
 // ImGui's input on Android: SDL's touches, mouse and keys into ImGui's IO (main thread, under app::UiLock), and the
 // first controller for the settings panel's navigation, read per frame on the render thread
 #include <SDL3/SDL.h>
@@ -194,6 +196,7 @@ std::string UpdateNotice() {
     return g_notice;
 }
 }  // namespace app
+#ifdef __ANDROID__
 extern "C" JNIEXPORT void JNICALL Java_com_slimybirch_blackquest_BlackActivity_nativeUpdateNotice(JNIEnv* env, jclass,
                                                                                          jstring text) {
     const char* c = env->GetStringUTFChars(text, nullptr);
@@ -203,3 +206,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_slimybirch_blackquest_BlackActivity_n
     }
     if (c) env->ReleaseStringUTFChars(text, c);
 }
+#endif
+
+namespace app {
+// desktop's update check (update.cpp) sets the notice the activity sets on android
+void SetUpdateNotice(const std::string& text) {
+    std::lock_guard lock(g_notice_lock);
+    g_notice = text;
+}
+}  // namespace app

@@ -1,5 +1,8 @@
 // The co-op's socket side for Android (BSD sockets). From black-seamless-coop (MIT, src/game/COOP_LICENSE), its
 // Win32 file rewritten for the headset: no WSA start-up, errno for the would-blocks, no command line (dev files)
+#ifdef _WIN32
+#include "bsd_net.h"
+#else
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -7,6 +10,8 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+inline int CloseSocket(int s) { return ::close(s); }
+#endif
 
 #include <cstring>
 #include <fstream>
@@ -36,7 +41,7 @@ int OpenUdp(uint16_t port, uint32_t bind_addr, bool broadcast) {
     a.sin_addr.s_addr = htonl(bind_addr);
     if (::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
         LOGE("coop: bind of UDP %u failed (%d)", port, errno);
-        ::close(s);
+        CloseSocket(s);
         return -1;
     }
     return s;
@@ -71,7 +76,7 @@ bool Open(uint16_t port) {
 
 void Close() {
     online::Stop();
-    if (g_socket >= 0) ::close(g_socket);
+    if (g_socket >= 0) CloseSocket(g_socket);
     g_socket = -1;
 }
 
@@ -138,7 +143,7 @@ bool Arg(const char* name, std::string& value) {
 bool Foreground() { return true; }  // (one copy a headset: always the one in front)
 
 bool OpenControl(uint16_t port) {
-    if (g_control >= 0) ::close(g_control);
+    if (g_control >= 0) CloseSocket(g_control);
     g_control = OpenUdp(port, INADDR_LOOPBACK, false);
     return g_control >= 0;
 }

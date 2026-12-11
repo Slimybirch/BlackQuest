@@ -81,7 +81,32 @@ if(GIT_EXECUTABLE)
         set(BUILD_COMMIT ${head})
     endif()
 endif()
-file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/build_info.h CONTENT "#define BLACK_COMMIT \"${BUILD_COMMIT}\"\n")
+# desktop: the release it was built from, its target and how it updates (update.cpp's notice)
+file(STRINGS ${REPO}/VERSION BLACK_VERSION LIMIT_COUNT 1)
+# BUILD_TARGET picks the desktop one (the Builder passes it): steamframe on linux arm64 by default, else pcvr
+if(ANDROID)
+    set(BLACK_TARGET "quest")
+    set(BLACK_UPDATE_HOW "update from the app")
+else()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+        set(default_target "steamframe")
+    else()
+        set(default_target "pcvr")
+    endif()
+    set(BUILD_TARGET ${default_target} CACHE STRING "the desktop build: pcvr (windows) or steamframe (linux arm64)")
+    set_property(CACHE BUILD_TARGET PROPERTY STRINGS pcvr steamframe)
+    if(BUILD_TARGET STREQUAL "steamframe")
+        set(BLACK_TARGET "steamframe")
+        set(BLACK_UPDATE_HOW "restart the launcher to update")
+    elseif(BUILD_TARGET STREQUAL "pcvr")
+        set(BLACK_TARGET "pcvr")
+        set(BLACK_UPDATE_HOW "run BlackXRBuilder.exe to update")
+    else()
+        message(FATAL_ERROR "BUILD_TARGET is pcvr or steamframe, not '${BUILD_TARGET}'")
+    endif()
+endif()
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/build_info.h CONTENT
+     "#define BLACK_COMMIT \"${BUILD_COMMIT}\"\n#define BLACK_VERSION \"${BLACK_VERSION}\"\n#define BLACK_TARGET \"${BLACK_TARGET}\"\n#define BLACK_UPDATE_HOW \"${BLACK_UPDATE_HOW}\"\n")
 
 # dependencies: SDL3 from the checkout Gradle makes (its Java side goes into the APK), the rest fetched
 set(SDL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/SDL)
@@ -135,17 +160,28 @@ add_custom_command(OUTPUT ${VR_TOTEST}
                    COMMENT "Embedding TOTEST.md")
 
 # on-device: the same sources and settings as a static library, main_host, in place of libmain.so
+set(HOST_LIST ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES} ${GEN_SOURCES} ${IMGUI_SOURCES}
+    ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp ${VR_STOCKS} ${VR_TOTEST})
 if(BLACKQUEST_ONDEVICE)
     set(HOST_TARGET main_host)
-    set(HOST_KIND STATIC)
-else()
+    add_library(${HOST_TARGET} STATIC ${HOST_LIST})
+elseif(ANDROID)
     set(HOST_TARGET main)
-    set(HOST_KIND SHARED)
+    add_library(${HOST_TARGET} SHARED ${HOST_LIST})
+else()
+    # pcvr / steam frame: an executable, the game's files found beside it or through BLACK_ISO
+    set(HOST_TARGET BlackXR)
+    add_executable(${HOST_TARGET} ${HOST_LIST})
 endif()
-add_library(${HOST_TARGET} ${HOST_KIND} ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES} ${GEN_SOURCES} ${IMGUI_SOURCES}
-            ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp ${VR_STOCKS} ${VR_TOTEST})
 # compat/ for the SDK's x86 header, the SDK harness's for the Winsock and DXGI names its portable runtime uses
-target_include_directories(${HOST_TARGET} PRIVATE ${NATIVE}/compat ${SDK}/harness/compat ${NATIVE} ${GAME} ${SDK}/runtime ${GEN}
+# (not on windows: their x86intrin.h and windows.h stubs would shadow clang's and the sdk's real ones)
+if(NOT WIN32)
+    target_include_directories(${HOST_TARGET} PRIVATE ${NATIVE}/compat ${SDK}/harness/compat)
+else()
+    # windows: strings.h, unistd.h and the bsd socket names the host sources take from posix
+    target_include_directories(${HOST_TARGET} PRIVATE ${NATIVE}/compat_win32)
+endif()
+target_include_directories(${HOST_TARGET} PRIVATE ${NATIVE} ${GAME} ${SDK}/runtime ${GEN}
                            ${CMAKE_CURRENT_BINARY_DIR} ${glslang_SOURCE_DIR})
 target_include_directories(${HOST_TARGET} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
 # x86 chars are signed, as the game's code and the runtime were written for
@@ -184,12 +220,52 @@ endif()
 set_source_files_properties(${NATIVE}/game_files.cpp PROPERTIES
     COMPILE_DEFINITIONS "EUROPE_PATCH=\"${EUROPE_PATCH}\""
     OBJECT_DEPENDS ${EUROPE_PATCH})
-# blackquest: the openxr loader from the khronos aar (gradle prefab)
-find_package(OpenXR REQUIRED CONFIG)
-target_link_libraries(${HOST_TARGET} PRIVATE SDL3::SDL3 tomlplusplus::tomlplusplus glslang glslang-default-resource-limits
-                      vulkan android log z OpenXR::openxr_loader)
-# 16 KB pages, as Android 15 devices may have
-target_link_options(${HOST_TARGET} PRIVATE -Wl,-z,max-page-size=16384)
+target_link_libraries(${HOST_TARGET} PRIVATE SDL3::SDL3 tomlplusplus::tomlplusplus glslang glslang-default-resource-limits)
+if(ANDROID)
+    # blackquest: the openxr loader from the khronos aar (gradle prefab)
+    find_package(OpenXR REQUIRED CONFIG)
+    target_link_libraries(${HOST_TARGET} PRIVATE vulkan android log z OpenXR::openxr_loader)
+    # 16 KB pages, as Android 15 devices may have
+    target_link_options(${HOST_TARGET} PRIVATE -Wl,-z,max-page-size=16384)
+else()
+    # desktop: the khronos sdk's config (OpenXR_DIR), else pkg-config's openxr, else a bare openxr_loader
+    find_package(Vulkan REQUIRED)
+    find_package(OpenXR CONFIG QUIET)
+    if(TARGET OpenXR::openxr_loader)
+        target_link_libraries(${HOST_TARGET} PRIVATE OpenXR::openxr_loader)
+    else()
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(OPENXR IMPORTED_TARGET openxr)
+        endif()
+        if(TARGET PkgConfig::OPENXR)
+            target_link_libraries(${HOST_TARGET} PRIVATE PkgConfig::OPENXR)
+        else()
+            find_path(OPENXR_INCLUDE openxr/openxr.h REQUIRED)
+            find_library(OPENXR_LOADER NAMES openxr_loader REQUIRED)
+            target_include_directories(${HOST_TARGET} PRIVATE ${OPENXR_INCLUDE})
+            target_link_libraries(${HOST_TARGET} PRIVATE ${OPENXR_LOADER})
+        endif()
+    endif()
+    target_link_libraries(${HOST_TARGET} PRIVATE Vulkan::Vulkan)
+    if(UNIX)
+        find_package(ZLIB REQUIRED)
+        target_link_libraries(${HOST_TARGET} PRIVATE ZLIB::ZLIB dl pthread)
+    endif()
+    if(WIN32)
+        # windows: zlib built here (no system one), winsock and the adapter list for co-op
+        set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(zlib GIT_REPOSITORY https://github.com/madler/zlib.git GIT_TAG v1.3.1 GIT_SHALLOW TRUE
+                             EXCLUDE_FROM_ALL)
+        FetchContent_MakeAvailable(zlib)
+        # (vulkan.cpp alone includes zlib.h: kept off the other sources, the recompiled partitions above all)
+        set_property(SOURCE ${NATIVE}/vulkan.cpp APPEND PROPERTY INCLUDE_DIRECTORIES ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
+        target_link_libraries(${HOST_TARGET} PRIVATE zlibstatic ws2_32 iphlpapi)
+    endif()
+    # sdl's dll / .so beside the exe
+    add_custom_command(TARGET ${HOST_TARGET} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${HOST_TARGET}>)
+endif()
 
 # on-device: the apk's own shared libraries (SDL3, the openxr loader and, with them, libc++_shared) come in by a stub
 # linking them; the kit the headset links libmain.so from (ondevice/stage_game.py takes it): the host archive and

@@ -69,3 +69,11 @@ __pycache__/
 builder/obj/
 builder/bin/
 /BlackQuestBuilder.exe
+
+# desktop builds
+/dist/
+/build-win/
+/build-steamframe/
+/build-steamframe-configure.log
+/Tools/
+/release-stage/

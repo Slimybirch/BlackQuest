@@ -149,6 +149,18 @@ std::string CodeOf(const std::string& key_name) {
     return key_name.size() > 4 && key_name.compare(0, 4, "BG1_") == 0 ? key_name.substr(4) : key_name;
 }
 
+// the save-data folder: the shared Black folder on android, the host's files dir elsewhere
+static std::string SaveDataPath(const char* name) {
+#ifdef __ANDROID__
+    return std::string("/storage/emulated/0/Black/SaveData/") + name;
+#else
+    std::error_code ec;
+    std::filesystem::path dir = app::ExeDir() / "SaveData";
+    std::filesystem::create_directories(dir, ec);
+    return (dir / name).string();
+#endif
+}
+
 // black.log takes none of the LOGI lines, so the weapons' own diagnostics also go to a file beside it
 void DiagLog(const char* fmt, ...) {
     char line[512];
@@ -159,12 +171,13 @@ void DiagLog(const char* fmt, ...) {
     LOGI("%s", line);
     static std::mutex lock;
     std::lock_guard<std::mutex> guard(lock);
-    static const char* path = "/storage/emulated/0/Black/SaveData/weapons_diag.log";
+    static const std::string diag = SaveDataPath("weapons_diag.log");
+    static const char* path = diag.c_str();
     static bool first = true;
     static int lines = 0;
     if (first) {  // every run starts a fresh file; the run before is kept as weapons_diag_prev.log
         first = false;
-        std::rename(path, "/storage/emulated/0/Black/SaveData/weapons_diag_prev.log");
+        std::rename(path, SaveDataPath("weapons_diag_prev.log").c_str());
     }
     if (lines >= 3000) return;  // a runaway probe cannot fill the storage
     lines++;
@@ -180,7 +193,7 @@ void LoadSuppressorCodes() {
     if (done) return;
     done = true;
     g_supp_codes = {"GK1", "AK1", "PST", "MP1", "SNR", "SMG", "ASR", "SM3", "P90", "M16", "BNS"};  // checked in game; BNS (M16A2 + M203) still to check
-    std::ifstream f("/storage/emulated/0/Black/SaveData/suppressor_codes.txt");
+    std::ifstream f(SaveDataPath("suppressor_codes.txt"));
     std::set<std::string> codes;
     std::string tok;
     while (f >> tok) {
