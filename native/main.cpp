@@ -162,8 +162,13 @@ toml::table Table() {
     return t;
 }
 
-// a phone renders the console's frame at about 720p unless the settings say otherwise
+// a phone renders the console's frame at about 720p unless the settings say otherwise; a pc headset at full
+// resolution (pcvr / steam frame: the gpu has the room)
+#ifdef __ANDROID__
 constexpr uint32_t kFirstRunRenderPercent = 67;
+#else
+constexpr uint32_t kFirstRunRenderPercent = 100;
+#endif
 
 void PhoneFrameDefaults(Settings& s) {
     s.fps_cap = 0;

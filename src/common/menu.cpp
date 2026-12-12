@@ -273,7 +273,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
              kDynamicMax, kDynamicHold, kAutoUpdate, kVrTurn, kVrGrip, kVrReload, kVrTotest, kVrGunstock, kVrGunAngle,
              kVrStockHeight, kVrTurnSpeed, kVrViewHeight, kVrHdTextures, kVrVignette, kVrSeated,
-             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes, kVrAltEyes, kVrShake, kVrRagdoll,
+             kVrCalibrate, kVrRefresh, kVrDumpTextures, kVrReticle, kVrWallPull, kVrSetup, kVrGiveSilencer, kVrArms, kVrDynamicRes, kVrAltEyes, kVrShake, kVrRagdoll, kVrPause,
              // the title menu's CO-OP page (vr_coop.cpp CoopRow)
              kCoopStatus, kCoopName, kCoopKey, kCoopHost, kCoopShare, kCoopAddress, kCoopPaste, kCoopConnect,
              kCoopFind, kCoopPort, kCoopMission, kCoopStart, kCoopMode, kModeStandard, kModeOnslaught,
@@ -374,6 +374,11 @@ constexpr Row kControlsRows[] = {
     {Kind::Value, kVrGunstock, "PHYSICAL GUNSTOCK"},
     {Kind::Value, kVrGunAngle, "GUN ANGLE"},
     {Kind::Value, kVrStockHeight, "OFF-HAND HEIGHT"},
+#ifndef __ANDROID__
+    // pcvr / steam frame: steamvr keeps the menu button (xr.cpp ApplyPad: the pause on both sticks)
+    {Kind::Heading, -1, "BUTTONS"},
+    {Kind::Value, kVrPause, "PAUSE"},
+#endif
 };
 constexpr Row kVrGraphicsRows[] = {
     {Kind::Value, kVrRefresh, "REFRESH RATE"},
@@ -720,6 +725,9 @@ bool StepCheatRow(int id, int step, char (&text)[64]) {
             // blackquest (user 2026-12-08): the game's shake of its camera (explosions) a little less, or none
             if (step) o.vr_screen_shake = !o.vr_screen_shake;
             std::snprintf(text, sizeof(text), o.vr_screen_shake ? "ON (A LITTLE LESS)" : "OFF");
+            return true;
+        case kVrPause:
+            std::snprintf(text, sizeof(text), "CLICK BOTH STICKS TOGETHER");
             return true;
         case kVrAltEyes: {
             // blackquest (user 2026-12-08, Black-VR's way): both eyes every frame, or in turns (one a frame) when even

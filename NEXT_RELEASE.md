@@ -1,0 +1,4 @@
+- PCVR / Steam Frame: pause with both sticks clicked together (SteamVR keeps the menu button)
+- PCVR / Steam Frame: no more stuck crouch and slow walking (head height read from the floor, recentres handled)
+- PCVR / Steam Frame: the off hand's grips from the disc's animations, as on Quest (the Builder reads them)
+- PCVR / Steam Frame: first-run defaults of 100% render resolution and both eyes every frame

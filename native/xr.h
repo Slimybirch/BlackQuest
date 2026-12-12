@@ -37,6 +37,7 @@ VkExtent2D ScreenExtent();
 bool Stereo();
 // the head's height in local space (metres), any thread; false before the first located view or without stereo
 bool HeadHeight(float& y);
+bool HeightRebased();  // once after the space the head's height is read in moved (desktop: a steamvr recentre)
 // the head's look in local space (radians): yaw about +y, left positive; pitch, up positive
 bool HeadAngles(float& yaw, float& pitch);
 // dev (the control's "view"): the head turned to yaw, pitch (radians; left, up positive) whatever the headset does

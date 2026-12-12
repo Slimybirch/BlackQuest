@@ -434,6 +434,7 @@ public sealed class Pipeline {
         if (!Recompile(iso)) return false;
         if (!(BuildFor == Target.Pcvr ? BuildPcvr() : BuildSteamFrame())) return false;
         if (!DeployIso(iso)) return false;
+        DiscGrips(iso);
         if (!string.IsNullOrEmpty(hdPack)) {
             Progress(92, "Converting the HD textures");
             string map = Path.Combine(Root, "tools", "hd_map.txt");
@@ -482,6 +483,23 @@ public sealed class Pipeline {
         File.Copy(from, to, true);
         File.SetLastWriteTimeUtc(to, a.LastWriteTimeUtc);
         return true;
+    }
+
+    // the off hand's grips from the disc's own animations (vr_gun.cpp LoadDiscGrips: vr_grips_disc.bin in the game's
+    // folder), as the headset build's GripExtractor makes them; tools/animgrips.py is its twin. pcvr: straight into
+    // the game's folder; steam frame: beside the build, BlackXR.sh copies it on. A failure only logs: the game stands
+    void DiscGrips(string iso) {
+        string dir = BuildFor == Target.Pcvr ? PcvrDataDir : DistDir;
+        string dest = Path.Combine(dir, "vr_grips_disc.bin");
+        Progress(91, "Reading the guns' animations from the disc");
+        Directory.CreateDirectory(dir);
+        if (Exec(Python, "-I tools\\animgrips.py \"" + iso + "\" \"" + dest + "\"", Root, null, null) != 0 || !File.Exists(dest))
+            Log("Reading the grips from the disc's animations failed: the hands learn them in play instead.");
+        else {
+            Log("Grips from the disc's animations: " + dest);
+            // pcvr: a copy beside BlackXR.exe too (the game falls back to its own folder, as it does for the disc)
+            if (BuildFor == Target.Pcvr) File.Copy(dest, Path.Combine(DistDir, "vr_grips_disc.bin"), true);
+        }
     }
 
     bool DeployIso(string iso) {
@@ -900,6 +918,14 @@ public sealed class Pipeline {
         FreshDir(DistDir);
         File.Copy(exe, Path.Combine(DistDir, "BlackXR.exe"));
         foreach (string dll in Directory.EnumerateFiles(build, "*.dll")) File.Copy(dll, Path.Combine(DistDir, Path.GetFileName(dll)));
+        // the apk's own assets (skins/, vr/ icons): the exe opens them relative to the working folder (its own when double-clicked)
+        string apkAssets = Path.Combine(Root, "app", "src", "main", "assets");
+        if (Directory.Exists(apkAssets))
+            foreach (string f in Directory.EnumerateFiles(apkAssets, "*", SearchOption.AllDirectories)) {
+                string to = Path.Combine(DistDir, f.Substring(apkAssets.Length + 1));
+                Directory.CreateDirectory(Path.GetDirectoryName(to));
+                File.Copy(f, to, true);
+            }
         // the release zip's loader is a dll (a source-built one is linked in)
         string oxr = Path.Combine(DesktopTools, "openxr", "x64", "bin", "openxr_loader.dll");
         if (File.Exists(oxr)) File.Copy(oxr, Path.Combine(DistDir, "openxr_loader.dll"), true);
@@ -948,7 +974,7 @@ public sealed class Pipeline {
         File.WriteAllText(Path.Combine(DistDir, "BlackXR.sh"),
             "#!/bin/sh\nhere=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nchmod +x \"$here/BlackXR\" 2>/dev/null\n" +
             "data=\"${XDG_DATA_HOME:-$HOME/.local/share}/slimybirch/blackxr\"\nmkdir -p \"$data\"\n" +
-            "for f in \"$here\"/*.iso; do\n  [ -f \"$f\" ] && cp -u \"$f\" \"$data/\"\ndone\n" +
+            "for f in \"$here\"/*.iso \"$here/vr_grips_disc.bin\"; do\n  [ -f \"$f\" ] && cp -u \"$f\" \"$data/\"\ndone\n" +
             "if [ -d \"$here/textures_hd\" ]; then\n" +
             "  mkdir -p \"$data/textures_hd\" && cp -u \"$here\"/textures_hd/*.ktx2 \"$data/textures_hd/\" 2>/dev/null\nfi\n" +
             "export LD_LIBRARY_PATH=\"$here${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\nexec \"$here/BlackXR\" \"$@\"\n", new UTF8Encoding(false));

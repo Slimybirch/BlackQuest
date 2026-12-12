@@ -12,6 +12,10 @@ fixed, its line here gets `retest N` in its parenthesis (e.g. `(confirm; retest 
 Checked here (`- [x]`) means confirmed and left out of the card. Lines must stay one item each.
 
 ## Newest first (user 2026-12-01: reordered, most recent to oldest)
+- [ ] PCVR/Steam Frame: pause by clicking both sticks together, the SteamVR dashboard not opening; CONTROLS shows PAUSE (confirm)
+- [ ] PCVR/Steam Frame: standing, no crouch held and full walking speed, also after a SteamVR recentre; a real crouch still crouches (confirm)
+- [ ] PCVR/Steam Frame: off-hand grips from the disc's animations (log: "vr arms: N grips from the disc's animations") (confirm)
+- [ ] PCVR/Steam Frame fresh settings: RENDER RESOLUTION 100%, EYES DRAWN BOTH EVERY FRAME (confirm)
 - [ ] Onslaught hud in the game's own font: SCORE and CASH top middle, LIVES under the health, WAVE n OF m and ENEMIES n under the ammo; their size and places right (confirm)
 - [ ] Onslaught's loading screen: its tip reads the Onslaught line (survive the waves, the shop every 3rd); no flicker on the loading screen after quitting (confirm)
 - [ ] Onslaught: no wave or enemy count on the left hand; enemies push in harder (more rush you, search sooner, cover nearer you); none appear past walls (confirm)

@@ -51,6 +51,13 @@ XrInstance g_instance = XR_NULL_HANDLE;
 XrSystemId g_system = XR_NULL_SYSTEM_ID;
 XrSession g_session = XR_NULL_HANDLE;
 XrSpace g_local = XR_NULL_HANDLE;
+#ifndef __ANDROID__
+// pcvr / steam frame: the head's height read from the floor (stage space), not from local space, whose origin
+// steamvr puts at the head and moves on every recentre (the dashboard, the overlay): there the head read ~0 m and a
+// recentre left the highest head seen 0.44 m over it, a crouch held for good (the crouch button held: slow walking)
+XrSpace g_stage = XR_NULL_HANDLE, g_view_space = XR_NULL_HANDLE;
+#endif
+std::atomic<bool> g_height_rebased{false};  // the space heights are read in moved: the body's standing height redone
 XrSwapchain g_screen = XR_NULL_HANDLE;
 std::vector<VkImage> g_images;
 // stereo (phase 2): a swapchain per eye at the runtime's recommended size; ScreenImages is then both eyes' images,
@@ -452,6 +459,14 @@ void PollEvents() {
         } else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             Quit("instance lost");
         }
+#ifndef __ANDROID__
+        else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            auto& rc = reinterpret_cast<XrEventDataReferenceSpaceChangePending&>(ev);
+            // a recentre (or a new room setup): heights measured before it don't compare with those after
+            if (rc.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_STAGE || !g_stage) g_height_rebased = true;
+            LOGR("xr: reference space %d recentred", int(rc.referenceSpaceType));
+        }
+#endif
         ev = {XR_TYPE_EVENT_DATA_BUFFER};
     }
 }
@@ -634,6 +649,19 @@ bool CreateSession(VkInstance instance, VkPhysicalDevice pd, VkDevice dev, uint3
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     rs.poseInReferenceSpace.orientation.w = 1;
     XR_OK(xrCreateReferenceSpace(g_session, &rs, &g_local));
+#ifndef __ANDROID__
+    {
+        XrReferenceSpaceCreateInfo st{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+        st.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
+        st.poseInReferenceSpace.orientation.w = 1;
+        XrReferenceSpaceCreateInfo vw = st;
+        vw.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+        if (XR_FAILED(xrCreateReferenceSpace(g_session, &st, &g_stage)) ||
+            XR_FAILED(xrCreateReferenceSpace(g_session, &vw, &g_view_space)))
+            g_stage = XR_NULL_HANDLE;
+        LOGR("xr: head height from %s", g_stage ? "the floor (stage space)" : "local space (no stage)");
+    }
+#endif
 
     // srgb storage, written through unorm views: the game's colours are gamma encoded already, so the bytes go in
     // as they are and the compositor reads them as srgb. a plain unorm chain would show them too bright
@@ -887,6 +915,7 @@ void SetDollar(bool on) { g_dollar.store(on, std::memory_order_relaxed); }
 void SetDevView(bool on, float yaw, float pitch) {
     g_dev_yaw.store(yaw), g_dev_pitch.store(pitch), g_dev_view.store(on);
 }
+bool HeightRebased() { return g_height_rebased.exchange(false, std::memory_order_relaxed); }
 bool HeadHeight(float& y) {
     if (!Stereo() || !g_head_valid.load(std::memory_order_relaxed)) return false;
     y = g_head_y.load(std::memory_order_relaxed);
@@ -999,7 +1028,16 @@ bool BeginFrame() {
             }
             g_next_views[0] = v[0];
             g_next_views[1] = v[1];
-            g_head_y.store(0.5f * (v[0].pose.position.y + v[1].pose.position.y), std::memory_order_relaxed);
+            float head_y = 0.5f * (v[0].pose.position.y + v[1].pose.position.y);
+#ifndef __ANDROID__
+            if (g_stage) {
+                XrSpaceLocation sl{XR_TYPE_SPACE_LOCATION};
+                if (XR_SUCCEEDED(xrLocateSpace(g_view_space, g_stage, fs.predictedDisplayTime, &sl)) &&
+                    (sl.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT))
+                    head_y = sl.pose.position.y;
+            }
+#endif
+            g_head_y.store(head_y, std::memory_order_relaxed);
             {
                 // the head's look: forward = R (0, 0, -1); yaw about +y (left positive), pitch up positive
                 const XrQuaternionf& q = v[0].pose.orientation;
@@ -1440,6 +1478,28 @@ void ApplyPad(int port, input::Pad& p) {
     // a tap: START held for a few frames after the release, so the game's poll sees it
     if (!c.menu && menu_was && !back_sent) start_until = now + std::chrono::milliseconds(100);
     if (now < start_until) start = true;
+#ifndef __ANDROID__
+    {
+        // pcvr / steam frame: steamvr keeps the left menu button (index: the system button) for its own dashboard, so
+        // the pause is both sticks clicked together, a tap: both down within 300 ms of each other, let go inside
+        // 600 ms (held a second they stay co-op's "get me out of here", game_info.cpp PadRescue)
+        static clock::time_point down[2], both_at;
+        static bool was[2] = {}, both = false;
+        for (int h = 0; h < 2; h++)
+            if (c.thumb[h] && !was[h]) down[h] = now;
+        if (c.thumb[0] && c.thumb[1] && !both) {
+            const auto apart = down[0] > down[1] ? down[0] - down[1] : down[1] - down[0];
+            if (apart <= std::chrono::milliseconds(300)) both = true, both_at = now;
+        }
+        if (both && !c.thumb[0] && !c.thumb[1]) {
+            both = false;
+            if (now - both_at <= std::chrono::milliseconds(600)) start_until = now + std::chrono::milliseconds(100);
+        }
+        if (both && now - both_at > std::chrono::milliseconds(600)) both = false;
+        was[0] = c.thumb[0], was[1] = c.thumb[1];
+        if (now < start_until) start = true;
+    }
+#endif
     {
         // dev_pause: the menu button's tap (START) once, 40 s after the first poll (the pause menu without the
         // controllers)

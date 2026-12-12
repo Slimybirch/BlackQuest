@@ -70,7 +70,8 @@ or endorsed by them.
 | Silencer off | Reach to the silencer and grip it with your left hand |
 | Silencer on | Grip the end of the barrel with your left hand |
 | Menus | Point with the right controller (a laser), right trigger selects; or the left stick and A |
-| Pause / back | Menu button: tap to pause, hold for back |
+| Pause / back | Menu button: tap to pause, hold for back (Quest) |
+| Pause (PCVR, Steam Frame) | Click both sticks together (SteamVR keeps the menu button for its dashboard; held a second in co-op it's "get me out of here") |
 | Recentre | Hold the Meta button |
 
 The settings panel, with the VR settings and cheats, opens beside the game's own menus.

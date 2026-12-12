@@ -449,6 +449,7 @@ void VrPad(input::Pad& pad) {
         return;
     }
     int64_t now = NowMs();
+    if (xr::HeightRebased()) g.top = head, g.real = false;  // a recentre: the old standing height means nothing now
     if (g_calibrate.exchange(false)) {
         g.top = head;  // stood straight: this is standing (not the highest the head was ever lifted)
         g_standing.store(1, std::memory_order_relaxed);

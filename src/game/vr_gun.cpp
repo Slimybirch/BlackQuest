@@ -25,6 +25,9 @@
 #include <vector>
 
 #include "app/app.h"
+#ifndef __ANDROID__
+#include <SDL3/SDL_filesystem.h>
+#endif
 #include "common/options.h"
 #include "core/log.h"
 #include "d3d/stereo.h"
@@ -1210,18 +1213,32 @@ void SaveRackGrips() {
 // clips' own frames, not the play's blends), preferred to the learned ones; none, or a gun it found none for: those.
 // To take it out: this and the build's step (GripExtractor and its call in GameBuilder)
 std::map<std::string, RackGrip> g_disc_grips;
-void LoadDiscGrips() {
-    static bool tried = false;
-    if (tried) return;
-    tried = true;
-    FILE* f = std::fopen((app::ExeDir() / "vr_grips_disc.bin").string().c_str(), "rb");
-    if (!f) return;
+void ReadDiscGrips() {
+    std::filesystem::path path = app::ExeDir() / "vr_grips_disc.bin";
+#ifndef __ANDROID__
+    // pcvr / steam frame: the game's folder (the builder writes it there), else beside the exe (dist\pcvr), where the
+    // disc is looked for too (game_files.cpp); a missing file said, not silent (it was: no grips, nothing in the log)
+    if (!std::filesystem::exists(path))
+        if (const char* base = SDL_GetBasePath()) path = std::filesystem::path(base) / "vr_grips_disc.bin";
+#endif
+    FILE* f = std::fopen(path.string().c_str(), "rb");
+    if (!f) {
+#ifndef __ANDROID__
+        LOGR("vr arms: no grips from the disc's animations (%s missing: run the Builder)", path.string().c_str());
+#endif
+        return;
+    }
     char key[16];
     RackGrip g;
     while (std::fread(key, 16, 1, f) == 1 && std::fread(&g, sizeof(g), 1, f) == 1)
         if (g.n > 0 && g.n <= kGripBones) key[15] = 0, g_disc_grips[key] = g;
     std::fclose(f);
-    LOGR("vr arms: %zu grips from the disc's animations", g_disc_grips.size());
+    LOGR("vr arms: %zu grips from the disc's animations (%s)", g_disc_grips.size(), path.string().c_str());
+}
+// once, whichever thread asks first (desktop asks at the first weapon too, so the log shows it from the start)
+void LoadDiscGrips() {
+    static std::once_flag once;
+    std::call_once(once, ReadDiscGrips);
 }
 const RackGrip* FindGripFor(const std::string& code, const char* part);
 // (user 2026-12-09) the MP5's handle grip (the disc's came from a fire clip) and the P90's magazine grip (it turned the
@@ -4849,6 +4866,9 @@ void VrGunFrame(X86Context& ctx) {
             g_gun_fingers_open.store(false);  // a new weapon comes out held
             LOGR("vr gun: weapon %s, grip %.2f back %.2f down, fore-grip %.2f%s", code.c_str(), g.back, g.down, g.fore,
                  it == kGrips.end() ? " (default)" : "");
+#ifndef __ANDROID__
+            LoadDiscGrips();
+#endif
         }
     }
     LeftHold(f);
